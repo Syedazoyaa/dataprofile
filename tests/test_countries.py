@@ -6,6 +6,7 @@ Every supported country is a first-class product citizen: no coverage tiers
 import pytest
 from fastapi.testclient import TestClient
 
+from app.geography import COUNTRIES
 from app.generator import generate_profiles
 from app.geography import (
     COUNTRIES,
@@ -65,7 +66,7 @@ def test_single_country_generation_is_conditioned():
     assert {p["country_code"] for p in pros} == {"SA"}
     for p in pros:
         assert p["primary_language"] in ("Arabic", "English")
-        assert p["city"] in ("Riyadh", "Jeddah", "Dammam")
+        assert p["city"] in {place[1] for place in COUNTRIES["Saudi Arabia"]["places"]}
         assert assess_profile(p)["valid"]
     # Probabilistic, not deterministic stereotypes.
     assert len({p["primary_language"] for p in pros}) == 2

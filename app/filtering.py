@@ -19,10 +19,11 @@ _PRICE_VALUES = (
 )
 _INTENT_VALUES = ("Very unlikely", "Unlikely", "Considering", "Likely", "Very likely")
 _GENDER_VALUES = ("Female", "Male", "Non-binary")
-_EDUCATION_VALUES = ("School education", "Professional diploma", "Undergraduate", "Postgraduate")
+_EDUCATION_VALUES = ("No formal education", "School education", "Professional diploma", "Undergraduate", "Postgraduate")
 _EMPLOYMENT_VALUES = (
     "Employed full-time", "Employed part-time", "Self-employed",
     "Student", "School student", "Retired",
+    "Contributing family worker", "Unemployed", "Not in labour force",
 )
 _CAREER_VALUES = ("None", "Early", "Mid-level", "Senior", "Leadership", "Former professional")
 _INCOME_VALUES = ("Limited", "Modest", "Comfortable", "Affluent")

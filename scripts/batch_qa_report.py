@@ -37,9 +37,9 @@ def main() -> None:
         "# Raven batch QA report (evidence-backed generation)",
         "",
         "All batches use the public API path (`generate_profiles`) with fixed seeds:",
-        "deterministic, endpoint-compatible, 510-field schema.",
+        "deterministic, endpoint-compatible, current schema.",
         "",
-        "| Country | n | invalid | female | senior 65+ | urban | expected senior | note |",
+        "| Country | n | invalid | female | senior 65+ |  expected senior | note |",
         "|---|---|---|---|---|---|---|---|",
     ]
     total_invalid = 0
@@ -50,7 +50,6 @@ def main() -> None:
         total_invalid += invalid
         female = sum(p["gender"] == "Female" for p in profiles) / len(profiles)
         senior = sum(p["age"] >= 65 for p in profiles) / len(profiles)
-        urban = sum(p["urban_rural"] == "Urban" for p in profiles) / len(profiles)
         from app.reference_data import elderly_adult_share
         exp_senior = elderly_adult_share(COUNTRIES[country]["code"])
         note = ""
@@ -58,7 +57,7 @@ def main() -> None:
             note = "senior share deviates >6pp from prior"
         lines.append(
             f"| {country} | {n} | {invalid} | {pct(female)} | {pct(senior)} "
-            f"| {pct(urban)} | {pct(exp_senior) if exp_senior is not None else 'n/a'} | {note} |"
+            f"| {pct(exp_senior) if exp_senior is not None else 'n/a'} | {note} |"
         )
     lines += [
         "",
@@ -76,8 +75,8 @@ def main() -> None:
             educations[p["education_level"]] += 1
             genders[p["gender"]] += 1
     for label, counter, allowed in (
-        ("employment_status", employments, {"School student", "Student", "Retired", "Employed full-time", "Self-employed", "Employed part-time"}),
-        ("education_level", educations, {"School education", "Undergraduate", "Postgraduate", "Professional diploma"}),
+        ("employment_status", employments, {"Unemployed", "Not in labour force", "Contributing family worker", "School student", "Student", "Retired", "Employed full-time", "Self-employed", "Employed part-time"}),
+        ("education_level", educations, {"No formal education", "School education", "Undergraduate", "Postgraduate", "Professional diploma"}),
         ("gender", genders, {"Female", "Male", "Non-binary"}),
     ):
         extra = set(counter) - allowed

@@ -78,6 +78,8 @@ def _behavioral_coherence(profile: dict) -> dict:
         )
         if career_consistent:
             scores["age_life_stage_alignment"] = 0.9
+        elif life == "Later Life" and age >= 64:
+            scores["age_life_stage_alignment"] = 1.0
         elif life in order and expected in order and abs(order.index(life) - order.index(expected)) <= 1:
             scores["age_life_stage_alignment"] = 0.75
         else:
@@ -91,13 +93,13 @@ def _behavioral_coherence(profile: dict) -> dict:
         scores["age_education_alignment"] = 1.0
     else:
         # Postgraduate should be >=17 etc already enforced; score high if plausible
-        plausible = (edu=="School education" and yoe==10) or (edu!="School education" and yoe>=12)
+        plausible = yoe <= 13 if edu in ("No formal education", "School education") else yoe >= 12
         scores["age_education_alignment"] = 1.0 if plausible else 0.6
 
     # Education / career alignment
     # Higher education weakly associated with higher career_level (probabilistic, not deterministic)
     career = profile.get("career_level","Early")
-    edu_rank = {"School education":1, "Professional diploma":2, "Undergraduate":3, "Postgraduate":4}.get(edu,2)
+    edu_rank = {"No formal education":1, "School education":1, "Professional diploma":2, "Undergraduate":3, "Postgraduate":4}.get(edu,2)
     career_rank = {"None":0, "Early":1, "Mid-level":2, "Senior":3, "Leadership":4, "Former professional":2}.get(career,1)
     # Alignment is not strict: score reduces only if strong mismatch (e.g., School+Leadership with no experience is less coherent)
     exp = profile.get("years_of_experience",0)
@@ -119,7 +121,7 @@ def _behavioral_coherence(profile: dict) -> dict:
     # fallback: a partial record without a known country scores neutral.
     scale = COUNTRIES.get(country, {}).get("income")
     if scale:
-        income_factor = income / (scale*2.8)
+        income_factor = income / (scale*2.2)
         expected_factor = 0.15 + career_rank*0.14 + min(exp,20)/50*0.25  # heuristic expected
         diff = abs(income_factor - expected_factor)
         scores["career_income_alignment"] = max(0.45, 1 - diff*1.4)
@@ -251,10 +253,10 @@ def assess_profile(profile: dict, include_behavioral: bool = True) -> dict:
         if profile.get("monthly_expenses", 0) > 0:
             check(_support not in (None, "", "None"), "finance_support_consistency", "Non-zero expenses with zero income require a financial support source.")
     else:
-        check(_savings >= 0 and _savings <= _income, "finance_consistency", "Savings are inconsistent with monthly income.")
+        check(_savings <= _income, "finance_consistency", "Savings are inconsistent with monthly income.")
         check(_savings + profile.get("monthly_expenses", -1) == _income, "finance_balance", "Monthly income must equal expenses plus savings.")
     annual_income = profile.get("annual_income", -1)
-    check(_income == (annual_income // 12 if isinstance(annual_income, int) else -1), "annual_monthly_income_consistency", "Monthly income must equal annual income divided by 12.")
+    check(annual_income == _income * 12, "annual_monthly_income_consistency", "Annual income must be exactly twelve times monthly income.")
     check(profile.get("years_of_experience", 999) <= max(0, profile.get("age", 0) - 16), "career_age_consistency", "Experience exceeds plausible career duration.")
     check(not (profile.get("age", 0) < 20 and profile.get("number_of_children", 0) > 0), "family_age_consistency", "Child count is implausible for age.")
     check(not (profile.get("life_stage") == "University Student" and profile.get("career_level") != "None"), "student_career_consistency", "Student career level is inconsistent.")
@@ -287,8 +289,25 @@ def assess_profile(profile: dict, include_behavioral: bool = True) -> dict:
     # Education / experience additional hard check
     edu = profile.get("education_level")
     yoe = profile.get("years_of_education", 0)
-    if edu == "School education":
-        check(yoe == 10, "education_years_consistency", "Years of education inconsistent with school level.")
+    _years = {"No formal education": (0, 5), "School education": (5, 13), "Professional diploma": (12, 16),
+              "Undergraduate": (12, 18), "Postgraduate": (15, 22)}.get(edu)
+    check(_years is not None and _years[0] <= yoe <= _years[1] and yoe <= max(0, profile.get("age", 0) - 5), "education_years_consistency", "Years of education inconsistent with education level or age.")
+    # Occupation, industry, status and income must tell one story.
+    _status, _isco, _isic = profile.get("employment_status"), str(profile.get("isco_code")), profile.get("isic_section")
+    _working = _status in {"Employed full-time", "Employed part-time", "Self-employed", "Contributing family worker"}
+    check(_working == (profile.get("labour_force_status") == "Employed"), "labour_status_consistency", "Labour-force status contradicts employment status.")
+    check(_working == _isco.isdigit() and _working == (_isic != "Not applicable"), "occupation_status_consistency", "Only employed people have an ISCO occupation and ISIC industry.")
+    check(_working == (profile.get("weekly_work_hours", 0) > 0), "hours_status_consistency", "Working hours contradict employment status.")
+    if _working and _isco.isdigit():
+        from .economy import assumptions, snapshot
+        check(snapshot()["isco_titles"].get(_isco) == profile.get("occupation"), "occupation_isco_consistency", "Occupation title does not match its ISCO code.")
+        check(str(_isic) not in assumptions()["isco_isic_excluded"].get(_isco[:2], ""), "occupation_industry_consistency", "Occupation is not plausible in this industry.")
+    _paid = _status in {"Employed full-time", "Employed part-time", "Self-employed"}
+    check(not _paid or annual_income > 0, "work_income_consistency", "Paid work must carry income.")
+    check(_status not in {"Contributing family worker", "Student", "School student"} or annual_income == 0, "unpaid_income_consistency", "Unpaid status carries personal income.")
+    check(profile.get("household_income", -1) >= annual_income, "household_income_consistency", "Household income is below personal income.")
+    check(0 <= profile.get("dependents_count", -1) < profile.get("household_size", 1), "dependents_consistency", "Dependants exceed household members.")
+    check(profile.get("household_earners", -1) <= profile.get("household_size", 0), "earners_consistency", "Earners exceed household members.")
     # Income non-negative
     check(annual_income >= 0, "income_nonnegative", "Income negative.")
     check(profile.get("monthly_income", -1) >= 0, "monthly_income_nonnegative", "Monthly income negative.")

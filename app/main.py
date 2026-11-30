@@ -60,11 +60,11 @@ def _generate_from_spec(spec) -> list[dict]:
         mode, countries = spec.country_mode, None
     if mode == "specific" and spec_country not in supported_countries(): raise ValueError("Unsupported country")
     if mode == "continent" and spec.continent and spec.continent not in supported_continents(): raise ValueError("Unsupported continent")
-    if mode in {"region","subregion"} and spec.subregion and spec.subregion not in supported_subregions(): raise ValueError("Unsupported subregion")
+    if mode in {"region","subregion"} and spec.subregion and spec.subregion.lower() not in {r.lower() for r in supported_subregions()}: raise ValueError("Unsupported subregion")
     if spec.persona and spec.persona not in PERSONAS: raise ValueError("Unsupported persona")
     if spec.preferred_language and spec.preferred_language not in LANGUAGES: raise ValueError("Unsupported preferred_language")
     geo_region = spec.region or spec.subregion or spec.continent
-    return generate_profiles(spec.count, spec.seed, spec_country, spec.age_range, spec.preferred_language, spec.persona, country_mode=mode, region=geo_region, continent=spec.continent, countries=countries)
+    return generate_profiles(spec.count, spec.seed, spec_country, spec.age_range, spec.preferred_language, spec.persona, country_mode=mode, region=geo_region, continent=spec.continent, countries=countries, country_sampling=spec.country_sampling)
 
 @app.get("/countries", summary="List the canonical country registry")
 def countries():
@@ -151,7 +151,7 @@ def generate(request: GenerateRequest):
     if request.persona and request.persona not in PERSONAS: raise HTTPException(422, "Unsupported persona")
     if request.preferred_language and request.preferred_language not in LANGUAGES: raise HTTPException(422, "Unsupported preferred_language")
     if request.country_mode == "continent" and request.continent and request.continent not in supported_continents(): raise HTTPException(422, "Unsupported continent")
-    if request.country_mode in {"region","subregion"} and request.subregion and request.subregion not in supported_subregions(): raise HTTPException(422, "Unsupported subregion")
+    if request.country_mode in {"region","subregion"} and request.subregion and request.subregion.lower() not in {r.lower() for r in supported_subregions()}: raise HTTPException(422, "Unsupported subregion")
     mode, gen_country, gen_countries = request.country_mode, request.country, None
     if request.countries is not None:
         try:
@@ -173,7 +173,7 @@ def generate(request: GenerateRequest):
         # Map new request fields to geography context (continent/subregion via region param)
         geo_region = request.region or request.subregion or request.continent
         geo_continent = request.continent
-        profiles = generate_profiles(request.count, request.seed, gen_country, request.age_range, request.preferred_language, request.persona, country_mode=mode, region=geo_region, continent=geo_continent, countries=gen_countries)
+        profiles = generate_profiles(request.count, request.seed, gen_country, request.age_range, request.preferred_language, request.persona, country_mode=mode, region=geo_region, continent=geo_continent, countries=gen_countries, country_sampling=request.country_sampling)
         duration = time.perf_counter() - started
         logger.info("generation completed count=%s format=%s duration=%.3fs", request.count, request.format, duration)
         if request.scope == "individual":

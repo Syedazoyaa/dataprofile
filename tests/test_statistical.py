@@ -78,7 +78,12 @@ def test_occupation_and_industry_income():
     working = [p for p in pros if p["career_level"] in {"Early","Mid-level","Senior","Leadership"}]
     early = [p for p in working if p["career_level"]=="Early"]
     senior = [p for p in working if p["career_level"] in {"Senior","Leadership"}]
-    assert statistics.mean(_rel(p) for p in senior) > statistics.mean(_rel(p) for p in early) * 1.4
+    assert statistics.mean(_rel(p) for p in senior) > statistics.mean(_rel(p) for p in early)
+    # Skill level drives pay: managers/professionals against elementary occupations.
+    paid = [p for p in working if p["annual_income"] > 0]
+    top = [_rel(p) for p in paid if p["isco_code"][0] in "12"]
+    low = [_rel(p) for p in paid if p["isco_code"][0] == "9"]
+    assert statistics.median(top) > statistics.median(low) * 1.4
 
 def test_income_drives_spending_savings_housing():
     pros = generate_profiles(1500, 1006)
@@ -88,6 +93,9 @@ def test_income_drives_spending_savings_housing():
     assert statistics.mean(_rel(p, "monthly_expenses") for p in high) > statistics.mean(_rel(p, "monthly_expenses") for p in low)
     assert statistics.mean(_rel(p, "monthly_savings") for p in high) > statistics.mean(_rel(p, "monthly_savings") for p in low)
     # housing ownership higher for high income
+    # (same ages: pensioners have low incomes but often own their home)
+    prime = sorted((p for p in working if 30 <= p["age"] <= 55), key=_rel)
+    low, high = prime[:200], prime[-200:]
     high_own = sum(1 for p in high if p["home_ownership"]=="Owner")/len(high)
     low_own = sum(1 for p in low if p["home_ownership"]=="Owner")/len(low)
     assert high_own > low_own

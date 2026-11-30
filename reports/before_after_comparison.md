@@ -1,71 +1,186 @@
-# Before/after comparison: legacy fallbacks vs evidence-backed priors
+# Before/after validation
 
-Both models run on identical seeds through the public `generate_profiles` path.
-The before model pins every reference accessor to its documented legacy default,
-so every delta below is attributable to the committed World Bank evidence.
+Before = commit c0effa3 (schema 1.2); after = schema 2.0. 5 independent seeds x 500 profiles per country.
+Cells show the mean over seeds; 'after' adds the min-max across seeds. Benchmark = ILOSTAT / World Bank / UN value;
+an asterisk means that table is estimated from similar countries, not published for this one.
+The median and Gini are calibration targets. Employment, tertiary and mean/median values are not fitted.
 
-| Country | Metric | before | after | WDI prior |
+## India
+
+| Metric | Before | After | After range | Benchmark |
 |---|---|---|---|---|
-| Japan | female share | 0.507 | 0.482 | 0.512 |
-| Japan | senior (65+) share | 0.055 | 0.325 | 0.338 |
-| Japan | urban share | 0.947 | 0.947 | 0.923 |
-| Japan | postgraduate share | 0.208 | 0.194 | n/a |
-| Japan | non-standard employment | 0.246 | 0.179 | 0.048 |
-| Japan | agriculture industry share | 0.051 | 0.050 | 0.028 |
-| Japan | income Gini (sampled) | 0.411 | 0.444 | 0.323 |
-| Nigeria | female share | 0.497 | 0.492 | 0.494 |
-| Nigeria | senior (65+) share | 0.055 | 0.044 | 0.052 |
-| Nigeria | urban share | 0.762 | 0.762 | 0.638 |
-| Nigeria | postgraduate share | 0.112 | 0.116 | n/a |
-| Nigeria | non-standard employment | 0.256 | 0.264 | 0.059 |
-| Nigeria | agriculture industry share | 0.163 | 0.153 | 0.335 |
-| Nigeria | income Gini (sampled) | 0.401 | 0.382 | 0.339 |
-| India | female share | 0.469 | 0.467 | 0.484 |
-| India | senior (65+) share | 0.055 | 0.099 | 0.097 |
-| India | urban share | 1.000 | 1.000 | 0.357 |
-| India | postgraduate share | 0.184 | 0.173 | n/a |
-| India | non-standard employment | 0.258 | 0.248 | 0.08 |
-| India | agriculture industry share | 0.000 | 0.000 | 0.416 |
-| India | income Gini (sampled) | 0.395 | 0.404 | 0.23 |
-| United States | female share | 0.495 | 0.478 | 0.498 |
-| United States | senior (65+) share | 0.055 | 0.217 | 0.222 |
-| United States | urban share | 0.929 | 0.929 | 0.802 |
-| United States | postgraduate share | 0.222 | 0.208 | n/a |
-| United States | non-standard employment | 0.262 | 0.217 | 0.08 |
-| United States | agriculture industry share | 0.046 | 0.047 | 0.015 |
-| United States | income Gini (sampled) | 0.416 | 0.442 | 0.418 |
-| Brazil | female share | 0.504 | 0.475 | 0.508 |
-| Brazil | senior (65+) share | 0.055 | 0.135 | 0.142 |
-| Brazil | urban share | 0.927 | 0.925 | 0.882 |
-| Brazil | postgraduate share | 0.212 | 0.199 | n/a |
-| Brazil | non-standard employment | 0.276 | 0.254 | 0.114 |
-| Brazil | agriculture industry share | 0.061 | 0.071 | 0.076 |
-| Brazil | income Gini (sampled) | 0.428 | 0.431 | 0.503 |
-| Sweden | female share | 0.493 | 0.472 | 0.496 |
-| Sweden | senior (65+) share | 0.055 | 0.246 | 0.251 |
-| Sweden | urban share | 0.898 | 0.898 | 0.891 |
-| Sweden | postgraduate share | 0.226 | 0.214 | n/a |
-| Sweden | non-standard employment | 0.316 | 0.253 | 0.165 |
-| Sweden | agriculture industry share | 0.048 | 0.048 | 0.018 |
-| Sweden | income Gini (sampled) | 0.408 | 0.435 | 0.293 |
+| Median employee pay (LCU/yr) | 340,567 | 192,617 | 174,120 - 202,704 | 180,000 |
+| Mean / median pay | 1.22 | 1.35 | 1.25 - 1.53 | n/a |
+| Employee pay Gini | 0.39 | 0.41 | 0.36 - 0.50 | 0.43 |
+| Employment rate, men 25-54 | 1.00 | 0.94 | 0.92 - 0.96 | 0.95 |
+| Employment rate, women 25-54 | 1.00 | 0.44 | 0.36 - 0.50 | 0.42 |
+| Unemployed share of all | 0.00 | 0.02 | 0.01 - 0.03 | n/a |
+| Adults 25+ with tertiary | 0.85 | 0.17 | 0.15 - 0.19 | 0.17 |
+| Mean household size | 2.69 | 4.85 | 4.73 - 4.92 | 4.98 |
+| Savings / income (median) | 0.61 | 0.13 | 0.12 - 0.13 | n/a |
+| Annual = 12 x monthly | 0.20 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 103 | 131 | 126 - 135 | n/a |
+| Distinct cities | 3 | 111 | 108 - 115 | n/a |
 
-## Interpretation
+## Nigeria
 
-- Age: before, every country shared one synthetic age mix; after, senior/young shares
-  follow each country's verified WDI age bands (Japan skews senior, Nigeria skews young).
-- Gender: before, a fixed 48/48/4 mix everywhere; after, female shares track the
-  verified WDI female population share with Non-binary capped at 4%.
-- Income: before, one fixed noise sigma (0.28) everywhere; after, the sampled income
-  Gini moves toward each country's verified Gini (damped, documented model).
-- Employment/education/industry: before, uniform legacy weights; after, priors rise
-  with verified unemployment, tertiary enrollment and ILO sector shares respectively.
-  Note the non-standard-employment metric is dominated by the legacy status mix;
-  the verified unemployment prior modulates it (Japan low, Sweden/Spain higher).
-- India's registry industry list is a documented legacy override (Technology, Finance,
-  Manufacturing, Healthcare, Media) with no Agriculture entry, so its agriculture
-  share stays 0 by design; sector priors tilt within each country's own list.
-- Japan's income Gini (0.444 vs WDI 0.323) stays high because the damped model
-  deliberately applies only part of the measured inequality to per-profile noise
-  (career/education multipliers dominate within-country spread).
-- No schema, endpoint, payload or field-name changed: the same 510 columns, the same
-  vocabulary, the same deterministic API.
+| Metric | Before | After | After range | Benchmark |
+|---|---|---|---|---|
+| Median employee pay (LCU/yr) | 2,423,664 | 869,311 | 680,640 - 1,074,402 | 718,649 |
+| Mean / median pay | 1.25 | 1.12 | 1.09 - 1.19 | n/a |
+| Employee pay Gini | 0.40 | 0.39 | 0.33 - 0.41 | 0.45 |
+| Employment rate, men 25-54 | 1.00 | 0.95 | 0.93 - 0.96 | 0.95 |
+| Employment rate, women 25-54 | 1.00 | 0.89 | 0.86 - 0.92 | 0.89 |
+| Unemployed share of all | 0.00 | 0.02 | 0.02 - 0.02 | n/a |
+| Adults 25+ with tertiary | 0.86 | 0.37 | 0.32 - 0.41 | 0.37 |
+| Mean household size | 2.67 | 5.52 | 5.34 - 5.67 | 5.56 |
+| Savings / income (median) | 0.61 | 0.03 | 0.03 - 0.03 | n/a |
+| Annual = 12 x monthly | 0.20 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 100 | 130 | 121 - 138 | n/a |
+| Distinct cities | 3 | 86 | 79 - 90 | n/a |
+
+## Pakistan
+
+| Metric | Before | After | After range | Benchmark |
+|---|---|---|---|---|
+| Median employee pay (LCU/yr) | 566,715 | 397,186 | 377,760 - 408,876 | 388,791 |
+| Mean / median pay | 1.24 | 1.19 | 1.16 - 1.25 | n/a |
+| Employee pay Gini | 0.40 | 0.35 | 0.32 - 0.38 | 0.36 |
+| Employment rate, men 25-54 | 1.00 | 0.93 | 0.90 - 0.96 | 0.92 |
+| Employment rate, women 25-54 | 1.00 | 0.29 | 0.26 - 0.32 | 0.28 |
+| Unemployed share of all | 0.00 | 0.03 | 0.01 - 0.03 | n/a |
+| Adults 25+ with tertiary | 0.84 | 0.09 | 0.08 - 0.11 | 0.09 |
+| Mean household size | 2.70 | 6.89 | 6.76 - 7.04 | 6.96 |
+| Savings / income (median) | 0.61 | 0.10 | 0.09 - 0.11 | n/a |
+| Annual = 12 x monthly | 0.21 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 99 | 127 | 123 - 131 | n/a |
+| Distinct cities | 3 | 96 | 92 - 98 | n/a |
+
+## Ethiopia
+
+| Metric | Before | After | After range | Benchmark |
+|---|---|---|---|---|
+| Median employee pay (LCU/yr) | 145,832 | 95,143 | 79,152 - 107,166 | 89,346 |
+| Mean / median pay | 1.24 | 1.49 | 1.29 - 1.82 | n/a |
+| Employee pay Gini | 0.40 | 0.45 | 0.42 - 0.51 | 0.45 |
+| Employment rate, men 25-54 | 1.00 | 0.92 | 0.90 - 0.96 | 0.91 |
+| Employment rate, women 25-54 | 1.00 | 0.65 | 0.64 - 0.67 | 0.66 |
+| Unemployed share of all | 0.00 | 0.02 | 0.01 - 0.03 | n/a |
+| Adults 25+ with tertiary | 0.87 | 0.11 | 0.09 - 0.13 | 0.10 |
+| Mean household size | 2.74 | 5.38 | 5.30 - 5.46 | 5.44 |
+| Savings / income (median) | 0.60 | 0.08 | 0.07 - 0.09 | n/a |
+| Annual = 12 x monthly | 0.19 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 100 | 98 | 88 - 107 | n/a |
+| Distinct cities | 3 | 58 | 54 - 62 | n/a |
+
+## Brazil
+
+| Metric | Before | After | After range | Benchmark |
+|---|---|---|---|---|
+| Median employee pay (LCU/yr) | 77,784 | 27,431 | 24,780 - 29,376 | 26,400 |
+| Mean / median pay | 1.31 | 1.39 | 1.24 - 1.52 | n/a |
+| Employee pay Gini | 0.42 | 0.42 | 0.38 - 0.47 | 0.44 |
+| Employment rate, men 25-54 | 1.00 | 0.87 | 0.85 - 0.89 | 0.87 |
+| Employment rate, women 25-54 | 1.00 | 0.67 | 0.63 - 0.72 | 0.66 |
+| Unemployed share of all | 0.00 | 0.04 | 0.03 - 0.05 | n/a |
+| Adults 25+ with tertiary | 0.87 | 0.36 | 0.35 - 0.39 | 0.35 |
+| Mean household size | 2.76 | 3.81 | 3.73 - 3.90 | 3.84 |
+| Savings / income (median) | 0.60 | 0.15 | 0.15 - 0.17 | n/a |
+| Annual = 12 x monthly | 0.20 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 95 | 181 | 171 - 191 | n/a |
+| Distinct cities | 3 | 134 | 125 - 139 | n/a |
+
+## South Africa
+
+| Metric | Before | After | After range | Benchmark |
+|---|---|---|---|---|
+| Median employee pay (LCU/yr) | 137,825 | 69,478 | 63,264 - 78,018 | 63,751 |
+| Mean / median pay | 1.32 | 2.12 | 1.92 - 2.38 | n/a |
+| Employee pay Gini | 0.42 | 0.62 | 0.58 - 0.65 | 0.68 |
+| Employment rate, men 25-54 | 1.00 | 0.60 | 0.58 - 0.64 | 0.59 |
+| Employment rate, women 25-54 | 1.00 | 0.48 | 0.46 - 0.51 | 0.49 |
+| Unemployed share of all | 0.00 | 0.19 | 0.17 - 0.21 | n/a |
+| Adults 25+ with tertiary | 0.84 | 0.16 | 0.15 - 0.17 | 0.16 |
+| Mean household size | 2.70 | 4.25 | 4.15 - 4.34 | 4.27 |
+| Savings / income (median) | 0.61 | 0.13 | 0.12 - 0.14 | n/a |
+| Annual = 12 x monthly | 0.19 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 95 | 140 | 132 - 154 | n/a |
+| Distinct cities | 3 | 115 | 110 - 123 | n/a |
+
+## China
+
+| Metric | Before | After | After range | Benchmark |
+|---|---|---|---|---|
+| Median employee pay (LCU/yr) | 133,840 | 54,602 | 53,370 - 55,452 | 52,987 |
+| Mean / median pay | 1.26 | 1.14 | 1.10 - 1.19 | n/a |
+| Employee pay Gini | 0.41 | 0.31 | 0.29 - 0.34 | 0.32* |
+| Employment rate, men 25-54 | 1.00 | 0.86 | 0.85 - 0.88 | 0.86 |
+| Employment rate, women 25-54 | 1.00 | 0.81 | 0.78 - 0.86 | 0.79 |
+| Unemployed share of all | 0.00 | 0.03 | 0.02 - 0.05 | n/a |
+| Adults 25+ with tertiary | 0.84 | 0.36 | 0.33 - 0.39 | 0.35* |
+| Mean household size | 2.73 | 3.79 | 3.67 - 3.92 | 3.85 |
+| Savings / income (median) | 0.61 | 0.17 | 0.17 - 0.18 | n/a |
+| Annual = 12 x monthly | 0.19 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 96 | 173 | 167 - 180 | n/a |
+| Distinct cities | 3 | 134 | 126 - 138 | n/a |
+
+## Japan
+
+| Metric | Before | After | After range | Benchmark |
+|---|---|---|---|---|
+| Median employee pay (LCU/yr) | 7,849,300 | 3,521,939 | 3,217,752 - 3,737,214 | 3,346,369 |
+| Mean / median pay | 1.27 | 1.13 | 1.10 - 1.19 | n/a |
+| Employee pay Gini | 0.40 | 0.32 | 0.30 - 0.34 | 0.32* |
+| Employment rate, men 25-54 | 1.00 | 0.93 | 0.93 - 0.94 | 0.94 |
+| Employment rate, women 25-54 | 1.00 | 0.84 | 0.82 - 0.88 | 0.83 |
+| Unemployed share of all | 0.00 | 0.02 | 0.01 - 0.02 | n/a |
+| Adults 25+ with tertiary | 0.83 | 0.49 | 0.46 - 0.51 | 0.48* |
+| Mean household size | 2.84 | 2.92 | 2.87 - 3.01 | 2.93 |
+| Savings / income (median) | 0.60 | 0.19 | 0.17 - 0.19 | n/a |
+| Annual = 12 x monthly | 0.16 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 90 | 189 | 181 - 195 | n/a |
+| Distinct cities | 3 | 130 | 125 - 139 | n/a |
+
+## Germany
+
+| Metric | Before | After | After range | Benchmark |
+|---|---|---|---|---|
+| Median employee pay (LCU/yr) | 76,508 | 48,500 | 46,464 - 50,442 | 48,522 |
+| Mean / median pay | 1.27 | 1.15 | 1.12 - 1.19 | n/a |
+| Employee pay Gini | 0.41 | 0.35 | 0.34 - 0.37 | 0.36 |
+| Employment rate, men 25-54 | 1.00 | 0.88 | 0.86 - 0.91 | 0.89 |
+| Employment rate, women 25-54 | 1.00 | 0.82 | 0.78 - 0.86 | 0.80 |
+| Unemployed share of all | 0.00 | 0.02 | 0.01 - 0.03 | n/a |
+| Adults 25+ with tertiary | 0.85 | 0.46 | 0.41 - 0.49 | 0.46 |
+| Mean household size | 2.82 | 2.67 | 2.64 - 2.70 | 2.64 |
+| Savings / income (median) | 0.60 | 0.19 | 0.19 - 0.20 | n/a |
+| Annual = 12 x monthly | 0.17 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 91 | 211 | 206 - 216 | n/a |
+| Distinct cities | 3 | 136 | 128 - 144 | n/a |
+
+## United States
+
+| Metric | Before | After | After range | Benchmark |
+|---|---|---|---|---|
+| Median employee pay (LCU/yr) | 123,177 | 55,330 | 50,226 - 59,844 | 53,768 |
+| Mean / median pay | 1.29 | 1.37 | 1.31 - 1.44 | n/a |
+| Employee pay Gini | 0.42 | 0.43 | 0.40 - 0.47 | 0.44 |
+| Employment rate, men 25-54 | 1.00 | 0.87 | 0.87 - 0.89 | 0.86 |
+| Employment rate, women 25-54 | 1.00 | 0.77 | 0.76 - 0.81 | 0.75 |
+| Unemployed share of all | 0.00 | 0.03 | 0.01 - 0.03 | n/a |
+| Adults 25+ with tertiary | 0.86 | 0.52 | 0.49 - 0.54 | 0.51 |
+| Mean household size | 2.80 | 3.09 | 3.03 - 3.17 | 3.08 |
+| Savings / income (median) | 0.60 | 0.20 | 0.19 - 0.20 | n/a |
+| Annual = 12 x monthly | 0.18 | 1.00 | 1.00 - 1.00 | n/a |
+| Distinct occupations | 92 | 207 | 198 - 222 | n/a |
+| Distinct cities | 3 | 136 | 130 - 142 | n/a |
+
+## Average absolute deviation from benchmark
+
+| Metric | Before | After |
+|---|---|---|
+| Median employee pay (LCU/yr) | 122% | 6% |
+| Employee pay Gini | 15% | 4% |
+| Employment rate, men 25-54 | 16% | 1% |
+| Employment rate, women 25-54 | 72% | 2% |
+| Mean household size | 32% | 1% |

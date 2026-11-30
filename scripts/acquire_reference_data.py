@@ -56,8 +56,7 @@ INDICATORS = {
     "IT.NET.BBND.P2":     ("fixed_broadband_per100", "per 100 people", "wdi_batch3.csv"),
     "NY.GDP.PCAP.CD":     ("gdp_per_capita_usd_nominal", "current US$", "wdi_batch3.csv"),
     "NY.GDP.PCAP.PP.CD":  ("gdp_per_capita_ppp_intld", "current international $", "wdi_batch3.csv"),
-    # Current-local-currency national-income anchor used to refresh the
-    # generator's local annual-income scales.
+    # Reference only: never used as a salary proxy.
     "NY.GNP.PCAP.CN":     ("gni_per_capita_lcu", "current LCU", "wdi_income_scale.csv"),
     "SI.POV.GINI":        ("income_inequality_gini", "0-100", "wdi_batch4.csv"),
     "SL.UEM.TOTL.ZS":     ("unemployment_rate", "% of labour force", "wdi_batch4.csv"),
@@ -138,12 +137,10 @@ def main() -> None:
 
     for fname, lines in by_file.items():
         path = RAW / fname
-        existing = path.read_text(encoding="utf-8") if path.exists() else ""
-        if existing and fname in {"wdi_batch1.csv", "wdi_batch2.csv", "wdi_batch3.csv", "wdi_batch4.csv"}:
-            # append updated sections for refresh runs
-            path.write_text(existing.rstrip("\n") + "\n\n" + "\n".join(lines) + "\n", encoding="utf-8")
-        else:
-            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        if path.exists():
+            # Original retrievals are kept as they are; refreshes get a dated copy.
+            path = path.with_name(f"{path.stem}_{RETRIEVED}.csv")
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         print(f"wrote {path}")
 
     print("\nTime-boxed-out datasets (explicit `missing`, planned sources):")

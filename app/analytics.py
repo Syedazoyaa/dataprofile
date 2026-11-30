@@ -26,13 +26,14 @@ SYNTHETIC_NOTE = ("Figures describe the model-generated synthetic population, "
 # Canonical vocabularies for the data-quality invalid-category check.
 VALID_CATEGORIES = {
     "gender": {"Female", "Male", "Non-binary"},
-    "education_level": {"School education", "Professional diploma", "Undergraduate", "Postgraduate"},
+    "education_level": {"No formal education", "School education", "Professional diploma", "Undergraduate", "Postgraduate"},
     "employment_status": {"Employed full-time", "Employed part-time", "Self-employed",
-                          "Student", "School student", "Retired"},
+                          "Student", "School student", "Retired", "Contributing family worker",
+                          "Unemployed", "Not in labour force"},
     "career_level": {"None", "Early", "Mid-level", "Senior", "Leadership", "Former professional"},
     "income_band": {"Limited", "Modest", "Comfortable", "Affluent"},
     "life_stage": {"Teenager", "University Student", "Early Career", "Established Professional",
-                   "Mid-Career", "Senior Professional", "Retired"},
+                   "Mid-Career", "Senior Professional", "Retired", "Later Life"},
 }
 
 _BEHAVIOUR_KEYS = (
@@ -156,7 +157,8 @@ def _intent_rank(profile):
 def _overview(profiles, seg_names=None):
     n = len(profiles)
     ages = [p["age"] for p in profiles if isinstance(p.get("age"), (int, float))]
-    employed = sum(1 for p in profiles if str(p.get("employment_status", "")).startswith("Employed"))
+    employed = sum(1 for p in profiles if str(p.get("employment_status", "")).startswith("Employed")
+                   or p.get("employment_status") in ("Self-employed", "Contributing family worker"))
     segments = seg_names if seg_names is not None else (
         [classify_profile(p)["segment_name"] for p in profiles] if n else [])
     educations = [p.get("education_level") for p in profiles if p.get("education_level")]
@@ -342,7 +344,7 @@ def _data_quality(profiles, seg_ids=None):
             return True
         if income == 0:
             return savings != 0
-        return savings < 0 or savings > income
+        return savings > income
 
     def gender_language_issue(p):
         return (p.get("primary_language") in ("Female", "Male", "Non-binary")

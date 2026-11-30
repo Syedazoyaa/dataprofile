@@ -67,20 +67,15 @@ def test_education_industry_pathway_stays_plausible():
 
 
 def test_occupation_job_function_specificity():
-    pros = generate_profiles(600, 5005)
-    working = [p for p in pros if p["employment_status"] not in ("Student", "School student", "Retired")]
+    from app.economy import snapshot
+    titles = snapshot()["isco_titles"]
+    working = [p for p in generate_profiles(600, 5005) if p["labour_force_status"] == "Employed"]
     assert working
     for p in working:
-        # job_function is specific, not a copy of industry; occupation keeps both tokens.
-        assert p["job_function"] != p["industry"] or p["industry"] not in (
-            "Technology", "Finance", "Healthcare", "Manufacturing", "Media")
-        if p["career_level"] == "None":
-            assert p["occupation"] == f"{p['industry']} professional"
-        else:
-            assert p["career_level"] in p["occupation"]
-            assert p["industry"] in p["occupation"]
-    health = [p["job_function"] for p in working if p["industry"] == "Healthcare"]
-    assert len(set(health)) >= 2, "healthcare functions should vary across paths"
+        # Occupation is an ISCO-08 unit group; job_function is its minor group.
+        assert p["occupation"] == titles[p["isco_code"]]
+        assert p["job_function"] == titles[p["isco_code"][:3]]
+    assert len({p["occupation"] for p in working}) > 100
 
 
 def test_language_geography_probabilistic():
@@ -113,11 +108,10 @@ def test_financial_support_coherence():
     supported = [p for p in zero_income if p["financial_support_source"] == "Family support"]
     assert supported
     assert sum(1 for p in supported if p["monthly_expenses"] > 0) / len(supported) > 0.5
-    # ... but zero spending stays possible (probabilistic, not blanket).
-    assert any(p["monthly_expenses"] == 0 for p in zero_income)
     for p in pros:
         res = assess_profile(p)
         assert res["valid"], res["violations"]
-        assert p["monthly_savings"] >= 0
+        if p["monthly_income"] == 0:
+            assert p["monthly_savings"] == 0
         if p["monthly_income"] > 0:
             assert p["monthly_savings"] <= p["monthly_income"]

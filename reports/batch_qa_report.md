@@ -1,33 +1,33 @@
 # Raven batch QA report (evidence-backed generation)
 
 All batches use the public API path (`generate_profiles`) with fixed seeds:
-deterministic, endpoint-compatible, 510-field schema.
+deterministic, endpoint-compatible, current schema.
 
-| Country | n | invalid | female | senior 65+ | urban | expected senior | note |
+| Country | n | invalid | female | senior 65+ |  expected senior | note |
 |---|---|---|---|---|---|---|---|
-| Japan | 1500 | 0 | 49.4% | 34.9% | 95.5% | 33.8% |  |
-| Nigeria | 1500 | 0 | 45.6% | 5.9% | 75.1% | 5.2% |  |
-| United States | 1500 | 0 | 47.5% | 24.7% | 92.1% | 22.2% |  |
-| India | 1500 | 0 | 46.7% | 11.1% | 100.0% | 9.7% |  |
-| Brazil | 1200 | 0 | 48.2% | 15.9% | 93.0% | 14.2% |  |
-| Germany | 1200 | 0 | 48.4% | 29.5% | 88.6% | 27.5% |  |
-| South Africa | 1200 | 0 | 48.2% | 10.6% | 76.1% | 9.3% |  |
-| Vietnam | 1200 | 0 | 48.5% | 14.4% | 39.7% | 12.3% |  |
-| Russia | 1200 | 0 | 50.7% | 24.3% | 83.4% | 21.4% |  |
-| Sweden | 800 | 0 | 48.0% | 27.3% | 88.6% | 25.1% |  |
-| Vatican City | 300 | 0 | 52.7% | 4.3% | 71.0% | n/a |  |
+| Japan | 1500 | 0 | 48.8% | 23.9% | 33.8% | senior share deviates >6pp from prior |
+| Nigeria | 1500 | 0 | 48.8% | 4.5% | 5.2% |  |
+| United States | 1500 | 0 | 48.1% | 18.1% | 22.2% |  |
+| India | 1500 | 0 | 47.3% | 8.2% | 9.7% |  |
+| Brazil | 1200 | 0 | 48.9% | 11.4% | 14.2% |  |
+| Germany | 1200 | 0 | 48.3% | 20.3% | 27.5% | senior share deviates >6pp from prior |
+| South Africa | 1200 | 0 | 50.0% | 7.2% | 9.3% |  |
+| Vietnam | 1200 | 0 | 49.2% | 9.8% | 12.3% |  |
+| Russia | 1200 | 0 | 51.7% | 18.4% | 21.4% |  |
+| Sweden | 800 | 0 | 48.5% | 19.1% | 25.1% |  |
+| Vatican City | 300 | 0 | 49.7% | 19.7% | n/a |  |
 
 Total invalid profiles: **0** (target: 0).
 
 ## Vocabulary invariants (whole batch)
 
-- `employment_status`: Employed full-time 42.6%, Retired 19.2%, Self-employed 13.1%, Employed part-time 13.0%, Student 9.8%, School student 2.2%
-- `education_level`: Undergraduate 46.2%, School education 18.7%, Postgraduate 17.7%, Professional diploma 17.4%
-- `gender`: Female 48.2%, Male 47.4%, Non-binary 4.4%
+- `employment_status`: Employed full-time 30.7%, Self-employed 19.0%, Retired 12.7%, Not in labour force 12.4%, Employed part-time 11.1%, Student 4.0%, Unemployed 3.6%, School student 3.3%, Contributing family worker 3.2%
+- `education_level`: School education 58.2%, Undergraduate 14.9%, Professional diploma 11.3%, Postgraduate 8.7%, No formal education 6.8%
+- `gender`: Female 48.9%, Male 47.3%, Non-binary 3.7%
 
 ## Non-binary cap
 
-- Non-binary overall: 4.4% (documented cap 4%).
+- Non-binary overall: 3.7% (documented cap 4%).
 
 ## Notes
 

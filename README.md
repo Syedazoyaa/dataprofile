@@ -33,7 +33,7 @@ For local development use `uvicorn app.main:app --reload`.
 
 ## Schema and realism
 
-Schema version `1.2` defines the canonical attribute registry (`PROFILE_COLUMNS` in `app/schemas.py`; core vs full via `CORE_PROFILE_FIELDS`). The audited canonical count is currently **510** fields, including `generation_reference_date`. Counts are derived from the registry and asserted by `tests/test_profile_completeness.py`; any legitimate change must update the registry, never pad it.
+Schema version `2.0` defines the canonical attribute registry (`PROFILE_COLUMNS` in `app/schemas.py`; core vs full via `CORE_PROFILE_FIELDS`). The audited canonical count is currently **492** fields, including `generation_reference_date`. Counts are derived from the registry and asserted by `tests/test_profile_completeness.py`; any legitimate change must update the registry, never pad it.
 
 Profiles use a profile-specific hash-derived random stream, so the same seed, request configuration, profile index, and generator version always produce the same record. Latent traits (technology affinity, price sensitivity, health orientation, cultural openness, planning orientation, and others) combine with age, career, income, family, and location to produce correlated observables. Personality and entertainment taste are jointly conditioned on shared latent factors (`media_appetite`, `communal_viewing` in `app/generator.py`): the same latents tilt both the personality-anchor selection and the entertainment-persona selection, so movie/series preferences participate in persona construction feedforward — never as user inputs and never circularly. Behavioral propensities are returned as clear five-level strings—not opaque floats—such as `Not interested` through `Highly interested`, or `Never` through `Very frequently`. Only genuinely continuous quantities (screen time, streaming hours, and savings rate) remain floats.
 
@@ -47,7 +47,7 @@ Every supported country is a first-class product citizen: no coverage tiers (dee
 
 `app/rules.py` returns structured validation violations and a coherence score derived from those checks. It verifies lifecycle, finance, country/currency, language, payment, transport, and food constraints before a profile is returned.
 
-Country distributions are explicit modeled assumptions for behavioral simulation. Income scales are refreshed from the latest available World Bank GNI-per-capita observations in current local currency; this provides a consistent country-specific national-income anchor, not a wage or median-salary claim. No external network calls occur at generation time.
+Country distributions come from the committed reference tables; see "Person, place, occupation, income". No external network calls occur at generation time.
 
 ## Evidence-backed reference data (Raven layer)
 
@@ -65,13 +65,38 @@ Country distributions are explicit modeled assumptions for behavioral simulation
 pytest -q
 ```
 
-## Profile coherence (schema 1.2)
+## Person, place, occupation, income (schema 2.0)
+
+`app/economy.py` draws age and sex, education, labour status, ISCO-08 occupation, ISIC industry, hours, informality,
+pay and household from country tables in `data/reference/labour_reference.json` (ILOSTAT, World Bank, UN DESA).
+Places come from GeoNames (`data/reference/places.json`, CC BY 4.0) and regions from UN M49. Choices without a
+published source are listed in `data/reference/model_assumptions.json`.
+
+- Wages: national median employee earnings, occupation/sex/age/education/industry/urban relativities, earnings Gini.
+  Self-employment is fitted to ILO labour-income deciles. GDP and GNI are not used as pay proxies.
+- Each country lists its `estimated` tables (average of its five most similar publishing countries, judged on
+  agriculture, self-employment, urbanisation, internet use and life expectancy) and the survey `years`.
+- Cuba, North Korea and Venezuela publish no usable price conversion: their local amounts are unverified.
+- Pay is gross. City-level wage premia beyond urban/rural, pension and benefit levels, saving propensity and home
+  ownership have no worldwide source and are assumptions.
+- `country_sampling`: `balanced` (default) or `population`.
+
+Refresh: `python scripts/acquire_labour_data.py`, then `python scripts/build_labour_reference.py`.
+Validate: `python scripts/before_after_comparison.py` (5 seeds) and `pytest tests/test_population.py`.
+
+Removed in 2.0: `urban_rural`, `neighborhood_type`, `population_segment`, `relationship_status`, `siblings_count`,
+`highest_degree`, `academic_orientation`, `education_quality`, `cultural_context`, `transport_infrastructure`, and the
+`commerce_food_delivery`, `finance_upi_payment`, `home_home_ownership`, `home_rental_living`, `home_smart_home` score
+groups. Added: `labour_force_status`, `informal_employment`, `isco_code`, `isic_section`, `income_source`,
+`household_earners`, `m49_code`. `monthly_savings` may be negative.
+
+## Profile coherence
 
 Relationships are probabilistic plausibility models, never rigid rules. Unusual but realistic profiles remain possible.
 
 - **Life stage** (`app/coherence.py::resolve_life_stage`) reconciles the age anchor with years of experience, career level and employment status. A senior professional with 8+ years of experience is usually labelled `Established Professional` or higher rather than `Early Career`, but the early label keeps a small non-zero probability. Student/retired anchors are unchanged.
 - **Career pathway**: new `professional_training` column (e.g. `Professional certification`, `Vocational training`, `On-the-job advancement`, `Management certification`, `No formal additional training`) explains non-traditional routes such as `School education` + `Leadership` via long experience. No education gate is imposed on any career.
-- **Occupation specificity**: `job_function` now holds a specific function within the industry (e.g. `Healthcare administration`, `Clinical care`, `Medical research`) tilted — not dictated — by field of study; `occupation` keeps the `CareerLevel Industry Title` form (e.g. `Senior Healthcare Administrator`) for backward compatibility.
+- **Occupation specificity**: `occupation` is an ISCO-08 unit group and `job_function` its minor group.
 - **Language geography**: `choose_language` boosts locally dominant languages where known (Hyderabad, Bengaluru, Mumbai affinities) with a generic dominant-first fallback for all other countries, plus an 8% migration draw so combinations such as `Mumbai + Tamil` stay valid. A validation guard ensures gender values can never appear in language fields.
 - **Finance**: new `financial_support_source` column (`Family support`, `Scholarship/stipend`, `Self-funded`, `Pension/savings`, `None`). Zero personal income no longer implies zero spending: supported students usually show scaled non-zero expenses with zero savings; validation accepts this combination.
 - **Date of birth**: `generation_reference_date` is recorded in every profile. DOBs are calendar-aware samples that produce the stated completed age on that date, including leap-day handling. Set `GENERATION_REFERENCE_DATE=YYYY-MM-DD` to reproduce a historical run.
@@ -144,10 +169,8 @@ Empty populations return zeroed structures (score `null`); missing fields are co
 ## Synthetic assumptions (explicit)
 
 - Region/places, language lists, currency, digital access and ecosystem lists are **synthetic modelling assumptions** for behavioural simulation, not sourced official statistics — except ISO 3166-1 codes/names, which follow the standard.
-- Income scales use the latest available World Bank **GNI per capita (current local currency)** as a consistent national-income anchor. They are still relative simulation anchors—not median wages—and must not be converted or pooled across currencies. Each country is normalized to its own `income_scale`; no country is privileged as the income reference.
 - Demographic, settlement, digital, employment and income-spread priors now come from the committed World Bank WDI snapshot (`data/reference/country_reference.json`, 2025 retrieval, CC BY 4.0) with per-record provenance and explicit evidence statuses — see the *Evidence-backed reference data* section above. Verified coverage spans 192 of 193 countries for the core priors (Vatican City is explicitly `missing`); reference-only records (literacy, nominal GDP, fixed broadband) never act as generation priors. The legacy registry context values remain the documented fallback where evidence is absent (`legacy_unverified`), never presented as statistics.
 - No external data is read at generation or startup time. Firecrawl was used only for one-time development research. Production generation reads the committed metadata snapshot and makes no network calls. Calibration of the remaining catalog indicators (age, education, household structure, payments, transport, media) remains future work.
-- Income modeling normalizes each country to its own World Bank-refreshed `income_scale`. Career base values are relative multipliers of that local anchor, preserving global parity without an India-centric reference divisor.
 
 ## Performance and limits
 
@@ -168,7 +191,7 @@ Exact duplicate detection uses a hash set over the behavioural signature. Near-d
 Every registered country (193, ISO 3166-1) receives equal technical support:
 
 - Every country can be selected individually, in global mode, in multi-country mode, and in comparisons.
-- Every country uses the same profile schema (510 columns), generation pipeline, validation standards, and analytics capabilities.
+- Every country uses the same profile schema (492 columns), generation pipeline, validation standards, and analytics capabilities.
 - Every country has a valid baseline context built from `geography_world.py` registry values (currency, language, payments, transport, food, housing, etc.).
 - 137 of 193 countries have evidence-backed `urban_population_share` and/or `internet_use_share` from World Bank WDI/ITU. The remaining 56 countries use documented legacy fallback values — no country is excluded or assigned fabricated statistics.
 - Metadata coverage is tracked separately from generated-sample quality in the `/analytics` `metadata_coverage` section.

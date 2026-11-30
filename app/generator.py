@@ -1,97 +1,38 @@
+import math
 from collections import deque
 from datetime import date, timedelta
 
 from .personas import PERSONAS
 from .derived import derive_extras
+from . import economy
 from .coherence import (
     choose_language,
     financial_support_for,
-    job_function_for_industry,
-    occupation_title,
     professional_training_for,
     resolve_life_stage,
-    supported_student_expenses,
 )
 from .config import get_settings
 from .geography import get_context, supported_languages
-from .reference_data import (
-    education_postgrad_scale,
-    employment_gap_probability,
-    gender_weights,
-    industry_sector_weights,
-)
 from .rules import validate_profile
 from .schemas import DOMAIN_TOPICS, PERSONALITY_ARCHETYPES, PROFILE_COLUMNS, PROFILE_SCHEMA_VERSION
 from .utils import choose, level, profile_rng
 
-AGE_BANDS = ((16, 17, 3), (18, 22, 13), (23, 29, 20), (30, 39, 24), (40, 49, 18), (50, 59, 12), (60, 69, 7), (70, 78, 3))
+AGE_BANDS = ((16, 17), (18, 22), (23, 29), (30, 39), (40, 49), (50, 59), (60, 69), (70, 78))
 LANGUAGES = supported_languages()
 
 FIELD_OPTIONS = ["Engineering", "Business", "Arts and humanities", "Science", "Commerce", "Healthcare"]
-INDUSTRY_FIELD_WEIGHTS = {
-    "Engineering": {"Technology": 3.0, "Manufacturing": 2.2, "Automotive": 2.0, "Energy": 1.6, "Construction": 1.2, "Technology": 3.0},
-    "Business": {"Finance": 2.8, "Consulting": 2.0, "Retail": 1.6, "Technology": 1.4, "Services": 1.8, "Trade": 1.2},
-    "Arts and humanities": {"Media": 2.6, "Creative services": 2.4, "Education": 2.0, "Retail": 1.0, "Services": 1.2},
-    "Science": {"Healthcare": 2.2, "Technology": 2.0, "Manufacturing": 1.4, "Education": 1.6, "Services": 1.2},
-    "Commerce": {"Finance": 2.5, "Trade": 2.0, "Services": 1.8, "Retail": 1.6, "Technology": 1.2},
-    "Healthcare": {"Healthcare": 3.2, "Services": 1.5, "Education": 1.2, "Technology": 1.0},
-}
-EDUCATION_EDU_SCORE = {"School education": 0.30, "Professional diploma": 0.50, "Undergraduate": 0.65, "Postgraduate": 0.85}
+EDUCATION_EDU_SCORE = {"No formal education": 0.12, "School education": 0.30, "Professional diploma": 0.50, "Undergraduate": 0.65, "Postgraduate": 0.85}
 CAREER_SCORE = {"None": 0.0, "Early": 0.30, "Mid-level": 0.60, "Senior": 0.85, "Leadership": 1.0, "Former professional": 0.55}
+
+# Population means of the trait combinations that tilt education and pay, so
+# the tilt redistributes outcomes between people without moving country totals.
+MEAN_TILT, MEAN_MERIT, SD_MERIT = 1.237, 0.599, 0.188
 
 def _clip(value: float) -> float:
     return round(max(0.0, min(1.0, value)), 3)
 
 def _score(rng, base: float, noise: float = .12) -> float:
     return _clip(rng.gauss(base, noise))
-
-def _stage(age: int) -> str:
-    if age < 18: return "Teenager"
-    if age < 23: return "University Student"
-    if age < 30: return "Early Career"
-    if age < 40: return "Established Professional"
-    if age < 52: return "Mid-Career"
-    if age < 64: return "Senior Professional"
-    return "Retired"
-
-AGE_BAND_CHOICES = list(AGE_BANDS)
-AGE_BAND_WEIGHTS = [band[2] for band in AGE_BANDS]
-
-def _age(rng, age_range, context=None) -> int:
-    if age_range:
-        return rng.randint(*age_range)
-    # Evidence-backed age prior: context.elderly_share is the renormalised
-    # P(65+ | 15+) computed from verified World Bank age bands (documented
-    # model, not a single-year census). Senior draws land in the senior
-    # bands; non-senior draws keep the legacy band weights renormalised.
-    # Falls back to the legacy weights when no evidence exists.
-    elderly = getattr(context, "elderly_share", None) if context else None
-    if elderly is not None:
-        adult_bands = [b for b in AGE_BANDS if b[1] >= 65]
-        young_bands = [b for b in AGE_BANDS if b[1] < 65]
-        p_senior = min(0.95, max(0.0, elderly))
-        if rng.random() < p_senior:
-            band = choose(rng, list(adult_bands), [b[2] for b in adult_bands])
-            return rng.randint(max(65, band[0]), band[1])
-        band = choose(rng, list(young_bands), [b[2] for b in young_bands])
-        return rng.randint(band[0], band[1])
-    band = choose(rng, AGE_BAND_CHOICES, AGE_BAND_WEIGHTS)
-    return rng.randint(band[0], band[1])
-
-def _gender_draw(rng, context) -> str:
-    """Gender draw from the evidence-backed female share (verified WDI).
-
-    Documented model: the country's female population share sets the
-    Female/Male weights (allocated proportionally) and Non-binary is capped
-    at 4% (the source does not measure it). Falls back to the legacy
-    48/48/4 weights when no evidence exists.
-    """
-    gw = gender_weights(context.country_code, default=(0.48, 0.48, 0.04))
-    return choose(
-        rng,
-        ["Female", "Male", "Non-binary"],
-        [gw["Female"], gw["Male"], gw["Non-binary"]],
-    )
 
 def _category(value: float) -> str:
     return level(value)
@@ -104,12 +45,6 @@ FIVE_LEVEL_LABELS = {
 
 def _five_level(value: float, measure: str) -> str:
     return FIVE_LEVEL_LABELS[measure][min(4, int(_clip(value) * 5))]
-
-# Graduation age per education level drives years of experience. Postgraduates
-# enter the workforce ~2 years after undergraduates; diplomas ~2 years before.
-GRADUATION_AGE = {"School education": 18, "Professional diploma": 20, "Undergraduate": 22, "Postgraduate": 24}
-DEGREE_YEARS = {"School education": 10, "Undergraduate": 15, "Postgraduate": 17, "Professional diploma": 13}
-
 
 def age_on(date_of_birth: date, reference_date: date) -> int:
     """Return completed calendar years at ``reference_date``."""
@@ -302,67 +237,20 @@ def _domain_bases(traits: dict[str, float], income_factor: float, age: int, chil
         mapping[domain] += home_tilt
     return {domain: _clip(value) for domain, value in mapping.items()}
 
-def _education_for_stage(rng, stage: str, age: int, traits: dict, context) -> tuple[str, int, str]:
-    if stage == "Teenager":
-        return "School education", 10, "In progress"
-    if stage == "University Student":
-        # 18-22: mix of school vs undergrad, postgrad rare
-        edu = choose(rng, ["School education", "Undergraduate", "Professional diploma"], [22, 62, 16])
-        grad = "In progress" if rng.random() < 0.78 else "Completed"
-        # A degree cannot be finished before its graduation age.
-        if grad == "Completed" and age < GRADUATION_AGE[edu]:
-            grad = "In progress"
-        if edu == "School education":
-            return edu, DEGREE_YEARS[edu], grad
-        if grad == "Completed":
-            return edu, DEGREE_YEARS[edu], grad
-        # In progress: 12 years of schooling plus completed years of study.
-        return edu, min(DEGREE_YEARS[edu] - 1, 12 + max(0, age - 18)), grad
-    if stage == "Retired":
-        # older cohort slightly lower postgrad rates, include all
-        _retired_weights = [28, 38, 20, 14]
-        # Evidence-backed tilt: gross tertiary enrollment scales the
-        # postgraduate weight (documented model, 0.4-1.3 multiplier).
-        _pg_scale = education_postgrad_scale(context.country_code)
-        _retired_weights[2] = max(2, int(round(_retired_weights[2] * _pg_scale)))
-        edu = choose(rng, ["School education", "Undergraduate", "Postgraduate", "Professional diploma"], _retired_weights)
-        return edu, DEGREE_YEARS[edu], "Completed"
-    # Working ages: probability conditioned on traits/SES proxy (conscientiousness/openness) and age cohort
-    # Base weights evolve with age: younger higher undergrad share
-    if age < 30:
-        base_weights = [14, 52, 18, 16]
-    elif age < 40:
-        base_weights = [12, 44, 26, 18]
-    elif age < 52:
-        base_weights = [13, 42, 28, 17]
-    else:
-        base_weights = [18, 40, 26, 16]
-    # Adjust by conscientiousness/openness: higher conscientiousness+openness nudges postgraduate
-    adj = (traits["conscientiousness"] + traits["openness"]) / 2
-    if adj > 0.65:
-        base_weights[2] += 8  # postgraduate up
-        base_weights[0] -= 4
-    elif adj < 0.35:
-        base_weights[0] += 6
-        base_weights[2] -= 4
-    # Evidence-backed tilt: gross tertiary enrollment (World Bank/UIS, verified)
-    # scales the postgraduate weight; documented model, clamped multiplier.
-    _pg_scale = education_postgrad_scale(context.country_code)
-    base_weights[2] = max(2, int(round(base_weights[2] * _pg_scale)))
-    # normalize positive
-    base_weights = [max(2, w) for w in base_weights]
-    edu = choose(rng, ["School education", "Undergraduate", "Postgraduate", "Professional diploma"], base_weights)
-    # A completed postgraduate degree is not possible before its graduation age.
-    if age < GRADUATION_AGE[edu]:
-        edu = "Undergraduate"
-    return edu, DEGREE_YEARS[edu], "Completed"
+def _base_stage(age: int, status: str) -> str:
+    """Age anchor for life stage; enrolment and retirement override it."""
+    if age < 18: return "Teenager"
+    if status == "Retired": return "Retired"
+    if status == "Student" and age < 30: return "University Student"
+    if age < 30: return "Early Career"
+    if age < 40: return "Established Professional"
+    if age < 52: return "Mid-Career"
+    if age < 64 or status == "Employed": return "Senior Professional"
+    return "Later Life"
 
-def _field_of_study(rng, education: str, traits: dict) -> str:
-    if education == "School education":
-        # For school level, map to generic streams but keep original vocabulary limited
-        return choose(rng, FIELD_OPTIONS, [12, 18, 22, 18, 18, 12])
-    # Personality-conditioned weights
-    # High tech -> Engineering, high openness -> Arts/Science, high conscientiousness -> Healthcare/Business etc.
+def _field_of_study(rng, level: int, traits: dict, isco: str) -> str:
+    if level < 3:
+        return "General education"
     weights = {
         "Engineering": 10 + traits["technology_affinity"] * 22 + traits["openness"] * 6,
         "Business": 10 + traits["extraversion"] * 10 + traits["planning_orientation"] * 10 + (1 - traits["openness"]) * 5,
@@ -371,242 +259,81 @@ def _field_of_study(rng, education: str, traits: dict) -> str:
         "Commerce": 10 + traits["planning_orientation"] * 10 + traits["conscientiousness"] * 6,
         "Healthcare": 8 + traits["health_orientation"] * 18 + traits["agreeableness"] * 8,
     }
-    options = list(weights)
-    w = [weights[o] for o in options]
-    return choose(rng, options, w)
+    link = economy.assumptions()["field_of_study_by_isco"].get(isco[:2], {})
+    return choose(rng, list(weights), [w * link.get(f, 1) for f, w in weights.items()])
 
-def _industry_for_field(rng, field: str, context) -> str:
-    field_weights = INDUSTRY_FIELD_WEIGHTS.get(field, {})
-    # Intersect with context industries: weight context industries by field relevance + fallback uniform
-    candidates = list(context.industries)
-    weights = []
-    # Evidence-backed sector weights from ILO employment shares (verified):
-    # Agriculture/Manufacturing/Services registry entries are weighted by their
-    # measured sector share; unmapped industries get a blended mid weight.
-    sector_weights = industry_sector_weights(context.country_code, candidates)
-    for i, ind in enumerate(candidates):
-        base = field_weights.get(ind, 1.0)
-        # small random jitter for probabilistic not deterministic
-        jitter = rng.uniform(0.85, 1.15)
-        if sector_weights is not None:
-            base *= (0.35 + 1.65 * sector_weights[i]) * jitter
-        else:
-            base *= jitter
-        weights.append(base)
-    return choose(rng, candidates, weights)
+def _career_level(rng, isco: str, experience: int, job_status: str, merit: float) -> str:
+    """Career level from ISCO skill level and experience."""
+    major = isco[0]
+    if major == "1":
+        return "Leadership" if experience >= 10 and rng.random() < 0.35 + 0.3 * merit else "Senior"
+    if experience < 3:
+        return "Early"
+    skilled = major in "23"
+    if experience < 8:
+        return choose(rng, ["Early", "Mid-level"], [30 - 15 * merit, 70 + 15 * merit])
+    if skilled:
+        lead = 14 if job_status == "Employer" else 5 if experience >= 15 else 1
+        return choose(rng, ["Mid-level", "Senior", "Leadership"], [55 - 25 * merit, 35 + 25 * merit, lead])
+    senior = 14 + 10 * merit if experience >= 12 else 5
+    return choose(rng, ["Mid-level", "Senior"], [100 - senior, senior])
 
-def _family_generation(rng, age: int, stage: str, context, traits: dict, ses: float):
-    # Marital status conditional on age (probabilistic distributions, not stereotyped)
-    if age < 18:
-        marital = "Single"
-    elif age < 21:
-        marital = choose(rng, ["Single", "In a relationship", "Married", "Separated/Widowed"], [78, 18, 3, 1])
-    elif age < 25:
-        marital = choose(rng, ["Single", "In a relationship", "Married", "Separated/Widowed"], [52, 27, 18, 3])
-    elif age < 30:
-        marital = choose(rng, ["Single", "In a relationship", "Married", "Separated/Widowed"], [32, 22, 41, 5])
-    elif age < 40:
-        marital = choose(rng, ["Single", "In a relationship", "Married", "Separated/Widowed"], [16, 12, 63, 9])
-    elif age < 50:
-        marital = choose(rng, ["Single", "In a relationship", "Married", "Separated/Widowed"], [11, 8, 66, 15])
-    elif age < 64:
-        marital = choose(rng, ["Single", "In a relationship", "Married", "Separated/Widowed"], [9, 5, 63, 23])
+def _work_attributes(rng, job: dict, career: str, employment: str, experience: int, age: int, traits: dict) -> tuple:
+    """(employer type, work mode, leadership, stability, growth orientation)."""
+    skilled = job["isco"][0]
+    if job["status"] == "Contributing family worker": employer = "Family business"
+    elif job["status"] != "Employee": employer = "Own business"
+    elif job["isic"] == "O": employer = "Public sector"
+    elif job["isic"] in "PQ": employer = choose(rng, ["Public sector", "Mid-size company", "Large enterprise"], [55, 30, 15])
+    elif job["informal"]: employer = "Small informal employer"
+    else: employer = choose(rng, ["Startup", "Mid-size company", "Large enterprise"], [22, 42, 36])
+    # Only office-type ISCO groups can plausibly work remotely.
+    if job["isco"][:2] in {"11", "12", "13", "21", "24", "25", "26", "33", "35", "41", "43"} and traits["digital_adoption"] > .5:
+        mode = choose(rng, ["Remote/hybrid", "On-site", "Hybrid"], [25, 50, 25])
     else:
-        marital = choose(rng, ["Single", "In a relationship", "Married", "Separated/Widowed"], [7, 3, 58, 32])
-    # Slight cultural openness mod: higher openness slightly delays marriage, but keep weak
-    # Not geografy stereotype; keep universal
-    children = 0
-    if age < 20 or marital in {"Single", "In a relationship"}:
-        # Small probability of children even if single (non-marital) for realism, age dependent
-        if marital in {"Single","In a relationship"} and age >= 22 and rng.random() < 0.07 + traits["social_orientation"]*0.04:
-            children = choose(rng, [1,2], [80,20])
-        else:
-            children = 0
-    else:
-        # Married / Separated/Widowed with children probability age conditioned
-        if age < 22:
-            children = choose(rng, [0,1,2], [68, 26, 6])
-        elif age < 30:
-            children = choose(rng, [0,1,2,3], [34, 42, 20, 4])
-        elif age < 40:
-            children = choose(rng, [0,1,2,3], [18, 28, 40, 14])
-        elif age < 50:
-            children = choose(rng, [0,1,2,3], [14, 22, 42, 22])
-        else:
-            children = choose(rng, [0,1,2,3], [18, 26, 38, 18])
-            # older may have adult children not counted? keep as is for household
-    # Siblings independent demographic
-    siblings = choose(rng, [0,1,2,3], [18,48,26,8])
-    # Parents in household conditioned on age, marital, ses, urban
-    parents_prob = 0.0
-    if age < 24: parents_prob = 0.68
-    elif age < 30: parents_prob = 0.42 if marital == "Single" else 0.18
-    elif age < 35: parents_prob = 0.22 if marital == "Single" else 0.09
-    else: parents_prob = 0.07
-    # Lower SES slightly higher co-residence
-    if ses < 0.35: parents_prob += 0.08
-    parents_in_house = rng.random() < parents_prob
-    # Household size: base 1 + spouse + children + parents + extra flatmate if young urban single
-    hsize = 1
-    if marital == "Married": hsize += 1
-    hsize += children
-    if parents_in_house: hsize += 1 if rng.random() < 0.78 else 2  # usually one parent
-    if age < 30 and marital == "Single" and not parents_in_house and rng.random() < 0.32:
-        hsize += 1  # flatmate
-    hsize = max(1, hsize)
-    # Family type
-    if marital == "Married" and children>0: family_type = "Nuclear" if hsize<=4 else "Joint/Extended"
-    elif marital == "Married": family_type = "Couple"
-    elif children>0: family_type = "Single parent"
-    elif parents_in_house: family_type = "With parents"
-    elif hsize==1: family_type = "Single-person"
-    else: family_type = "Shared/Flatmates"
-    # Living arrangement conditioned on age+ses+household
-    if age < 23: living = "Family home"
-    elif age > 38 and ses > 0.42 and hsize>1: living = choose(rng, ["Owned home","Rented home"], [62,38])
-    elif age > 32 and ses > 0.35: living = choose(rng, ["Owned home","Rented home","Family home"], [38,48,14])
-    elif age > 27: living = choose(rng, ["Rented home","Family home","Shared housing"], [58,18,24])
-    else: living = choose(rng, ["Rented home","Family home","Shared housing"], [42,32,26])
-    dependents = children + (1 if age>48 and rng.random()<0.18 else 0)
-    return marital, children, dependents, hsize, family_type, living, parents_in_house, siblings
+        mode = "On-site"
+    leadership = ("People manager" if skilled == "1" or career == "Leadership" or job["status"] == "Employer"
+                  else "Team lead" if career == "Senior" and rng.random() < 0.4 else "Individual contributor")
+    stability = _category(min(experience, 15) / 15 * 0.4 + traits["conscientiousness"] * 0.25
+                          + (0 if job["informal"] else 0.2) + (0.15 if employment == "Employed full-time" else 0))
+    growth = _category((traits["novelty_seeking"] + traits["planning_orientation"] + (0.2 if age < 40 else 0)) / 2.2)
+    return employer, mode, leadership, stability, growth
 
-def _career_chain(rng, age: int, stage: str, education: str, field: str, traits: dict, context, ses_hint: float):
-    if stage == "Teenager":
-        return "School student", "Education", "None", 0, "School", "Not applicable", 0, "Not applicable", "Not applicable", "Low"
-    if stage == "University Student":
-        # Student employment: part-time or student status, field relevant industry as internship context
-        emp = choose(rng, ["Student", "Employed part-time"], [78,22])
-        industry = _industry_for_field(rng, field, context) if rng.random()<0.7 else choose(rng, list(context.industries))
-        career = "None"
-        exp = 0 if emp=="Student" else rng.randint(0,1)
-        employer = "University/Internship" if emp=="Student" else choose(rng, ["Startup","Mid-size company","Part-time employer"], [35,30,35])
-        work_mode = "Hybrid" if traits["digital_adoption"]>0.58 else "On-site"
-        hours = 0 if emp=="Student" else rng.randint(12,28)
-        leadership = "Not applicable"
-        job_stability = _category(0.35 + traits["conscientiousness"]*0.25)
-        growth = _category((traits["novelty_seeking"]+traits["planning_orientation"])/2)
-        return emp, industry, career, exp, employer, work_mode, hours, leadership, job_stability, growth
-    if stage == "Retired":
-        industry = _industry_for_field(rng, field, context)
-        # Career spanned graduation to retirement (retired at 58-64, a few
-        # years of gaps), never counted past the current age.
-        retirement_age = min(age, rng.randint(58, 64))
-        exp = max(0, retirement_age - GRADUATION_AGE[education] - rng.randint(0, 3))
-        return "Retired", industry, "Former professional", exp, "Retired", "Not applicable", 0, "Not applicable", "High", "Low"
-    # Working adults
-    # Employment status conditioned on SES, children, gender placeholder not used, industry
-    # Keep within legacy values but allow variation. The gap probability is
-    # evidence-backed: it rises with the country's verified ILO unemployment
-    # rate (documented model, clamped [0.03, 0.38]); legacy 0.04 otherwise.
-    _gap_prob = employment_gap_probability(context.country_code)
-    if rng.random() < _gap_prob:  # unemployed/homemaker gap -> map to part-time/self
-        employment = choose(rng, ["Employed part-time","Self-employed"], [60,40])
-    else:
-        employment = choose(rng, ["Employed full-time","Self-employed","Employed part-time"], [74,16,10])
-    industry = _industry_for_field(rng, field, context)
-    # Experience: age - graduation age - gap, correlated with career interruptions (children)
-    max_exp = max(0, age - GRADUATION_AGE[education])
-    gap = rng.randint(0,2)
-    # career gap for parents
-    if rng.random() < 0.12:
-        gap += 1
-    experience = max(0, max_exp - gap)
-    # Career level conditional on experience + education + conscientiousness/planning
-    merit = (traits["conscientiousness"]+traits["planning_orientation"])/2
-    if experience < 2: career = "Early"
-    elif experience < 5:
-        career = choose(rng, ["Early","Mid-level"], [68 - merit*20, 32 + merit*20])
-    elif experience < 10:
-        career = choose(rng, ["Early","Mid-level","Senior"], [18, 58 - merit*10, 24 + merit*10])
-    elif experience < 16:
-        career = choose(rng, ["Mid-level","Senior","Leadership"], [32, 52, 16 + merit*12])
-    else:
-        # 16+ years
-        edu_boost = 8 if education=="Postgraduate" else 0
-        career = choose(rng, ["Mid-level","Senior","Leadership"], [18, 48, 34 + edu_boost])
-    # Employer type
-    if career in {"Senior","Leadership"}:
-        employer = choose(rng, ["Large enterprise","Public sector","Mid-size company"], [42,28,30])
-    else:
-        employer = choose(rng, ["Startup","Mid-size company","Large enterprise","Public sector"], [28,32,24,16])
-    # Work mode
-    if industry in {"Technology","Consulting","Media","Finance"} and traits["digital_adoption"]>0.58:
-        work_mode = choose(rng, ["Remote/hybrid","On-site","Hybrid"], [42,28,30])
-    elif traits["digital_adoption"]>0.68:
-        work_mode = choose(rng, ["Remote/hybrid","On-site"], [32,68])
-    else:
-        work_mode = "On-site"
-    hours = rng.randint(38,54) if employment=="Employed full-time" else rng.randint(15,32) if employment=="Employed part-time" else rng.randint(35,58)
-    leadership = "People manager" if career=="Leadership" else "Team lead" if career=="Senior" and rng.random()<0.28 else "Individual contributor"
-    # job stability categorical
-    stab_score = min(experience,15)/15*0.5 + traits["conscientiousness"]*0.35 + (0.15 if employment=="Employed full-time" else 0)
-    job_stability = _category(stab_score)
-    growth = _category((traits["novelty_seeking"]+traits["planning_orientation"]+ (0.2 if age<40 else 0))/2.2)
-    # For retired early returns shape mismatch, handle above
-    # Normal return
-    return employment, industry, career, experience, employer, work_mode, hours, leadership, job_stability, growth
+def _education_record(rng, level: int, age: int, status: str) -> tuple[str, int, str, int]:
+    """(education level, years completed, graduation status, attainment level)."""
+    if status != "Student":
+        years = economy.EDUCATION_YEARS[level]
+        if level == 0:
+            years = rng.choice([0, 0, 0, 1, 2, 3, 4])      # incomplete primary counts as none
+        elif level < 3 and rng.random() < 0.3:
+            years += rng.randint(0, 2)                      # dropped out of the next stage
+        return economy.EDUCATION_LABELS[level], min(years, max(0, age - 6)), "Completed", level
+    if age < 18 or (level < 3 and age < 20):
+        return "School education", min(12, max(6, age - 6 - rng.choice([0, 0, 1]))), "In progress", min(level, 2)
+    level = max(level, 3)
+    label = "Postgraduate" if level >= 5 else choose(rng, ["Undergraduate", "Professional diploma"], [76, 24])
+    base = 16 if level >= 5 else 12
+    return label, min(age - 6, base + min(3 if base == 12 else 1, max(0, age - base - 6))), "In progress", level
 
-def _housekeeping_career(rng, age, stage, education, field, traits, context):
-    """Career chain for every life stage, always as one 10-value tuple."""
-    return _career_chain(rng, age, stage, education, field, traits, context, 0)
-
-# Full-time equivalent working week used to pro-rate part-time pay.
-STANDARD_WEEKLY_HOURS = 40
-
-def _income_model(rng, context, education: str, field: str, industry: str, career: str, experience: int, employment: str, traits: dict, ses: float, age: int, weekly_hours: int = STANDARD_WEEKLY_HOURS):
-    if employment in {"School student","Student","Retired"}:
-        if employment == "Retired":
-            # Pension grows with education and length of career, relative to
-            # each country's income_scale; no country is the reference.
-            base_ret = {"School education": 0.289, "Undergraduate": 0.533, "Postgraduate": 0.800, "Professional diploma": 0.422}[education]
-            service = 0.85 + min(experience, 40) / 40 * 0.25
-            income = int(max(context.income_scale * 0.14, base_ret * context.income_scale * service * rng.uniform(0.80,1.12) * (0.9 + ses*0.3)))
-            return income
-        return 0
-    hours_ratio = max(weekly_hours, 1) / STANDARD_WEEKLY_HOURS
-    if career == "None":
-        # Working student: entry-level hourly pay pro-rated by hours worked.
-        entry = 0.38 * {"School education": 0.85, "Professional diploma": 0.95, "Undergraduate": 1.0, "Postgraduate": 1.1}[education]
-        noise = max(0.75, min(1.35, rng.lognormvariate(0, 0.15)))
-        return int(max(context.income_scale * 0.05, context.income_scale * entry * min(hours_ratio, 1.0) * noise))
-    # base median per career (relative multipliers of each country's income_scale;
-    # no country is privileged as the reference)
-    career_base = {"None": 0.0, "Early": 0.42, "Mid-level": 0.80, "Senior": 1.35, "Leadership": 2.30, "Former professional": 0.60}.get(career, 0.50)
-    edu_premium = {"School education":0.78, "Professional diploma":0.92, "Undergraduate":1.0, "Postgraduate":1.32}[education]
-    field_premium = {"Engineering":1.18, "Business":1.14, "Healthcare":1.24, "Science":1.05, "Commerce":1.0, "Arts and humanities":0.86}[field]
-    # industry premium varies by context: adapt via digital/access but keep generic multipliers
-    industry_premium_map = {"Technology":1.28, "Finance":1.26, "Energy":1.34, "Oil and gas":1.30, "Healthcare":1.22, "Manufacturing":1.05, "Automotive":1.12, "Government":1.02, "Consulting":1.18, "Media":1.03, "Retail":1.0, "Education":0.98, "Agriculture":0.92, "Services":1.04, "Trade":1.01, "Creative services":1.06, "Construction":1.08}
-    ind_prem = industry_premium_map.get(industry, 1.05)
-    exp_factor = 1 + min(experience, 25) / 100 * 0.95  # up to ~1.24
-    # Part-time pay is pro-rated by actual weekly hours rather than a flat cut.
-    emp_factor = min(hours_ratio, 1.0) if employment == "Employed part-time" else {"Employed full-time":1.0, "Self-employed":0.96}.get(employment, 1.0)
-    ambition_factor = 0.88 + traits["conscientiousness"]*0.10 + traits["luxury_orientation"]*0.10 + traits["planning_orientation"]*0.07
-    # Lognormal-like noise. The spread is evidence-backed: the damped
-    # lognormal sigma derived from the country's verified Gini coefficient
-    # (documented model); legacy fixed sigma 0.28 when no evidence exists.
-    _noise_sigma = context.income_noise_sigma if context.income_noise_sigma is not None else 0.28
-    noise = rng.lognormvariate(0, _noise_sigma) if hasattr(rng, 'lognormvariate') else rng.gauss(1.0, _noise_sigma)
-    # Guard lognorm deviate extreme
-    noise = max(0.55, min(1.85, noise))
-    # Context scaling: each country normalized to its own income_scale (no India-centric divisor)
-    context_scale = context.income_scale
-    # SES influence weak
-    ses_factor = 0.92 + ses * 0.18
-    raw = career_base * context_scale * edu_premium * field_premium * ind_prem * exp_factor * emp_factor * ambition_factor * ses_factor * noise
-    # Floor ~ a full-time minimum wage (~a quarter of the working median,
-    # which sits at ~1.4x income_scale); part-time is pro-rated by hours and
-    # self-employment can fall lower.
-    if employment == "Employed part-time":
-        floor = context.income_scale * 0.32 * min(hours_ratio, 1.0)
-    elif employment == "Self-employed":
-        floor = context.income_scale * 0.20
-    else:
-        floor = context.income_scale * 0.32
-    income = int(max(floor, raw))
-    # Cap unrealistic extremes
-    cap = context.income_scale * 6.5
-    income = int(min(income, cap))
-    return income
+def _household_labels(rng, home: dict, marital: str, children: int, age: int, ses: float) -> tuple[str, str]:
+    """(family type, living arrangement)."""
+    size, parents = home["size"], home["parents"]
+    if size == 1: family = "Single-person"
+    elif parents and not home["partner"] and not children: family = "With parents"
+    elif parents or (home["others"] and (home["partner"] or children)): family = "Joint/Extended"
+    elif home["partner"]: family = "Nuclear" if children else "Couple"
+    elif children: family = "Single parent"
+    else: family = "Shared/Flatmates"
+    if family == "With parents" or age < 18:
+        return family, "Family home"
+    if family == "Shared/Flatmates" and age < 35:
+        return family, "Shared housing"
+    own = next(v for limit, v in economy.assumptions()["owner_share_by_age"] if age <= limit)
+    if rng.random() < own * (0.7 + 0.6 * ses):
+        return family, "Owned home"
+    if family == "Joint/Extended":
+        return family, choose(rng, ["Family home", "Rented home"], [70, 30])
+    return family, "Rented home"
 
 def _conditional_food_pattern(rng, context, income_factor: float, health_orientation: float, age: int, household_size: int):
     # Weighted by geography foods but with health/income tilts (probabilistic)
@@ -685,7 +412,7 @@ def _conditional_platform(rng, context, language: str, traits: dict):
         weights.append(w * rng.uniform(0.88,1.12))
     return choose(rng, opts, weights)
 
-def generate_profile(seed: int, index: int, country: str | None = None, age_range=None, preferred_language=None, persona=None, country_mode=None, region=None, continent=None, countries=None) -> dict:
+def generate_profile(seed: int, index: int, country: str | None = None, age_range=None, preferred_language=None, persona=None, country_mode=None, region=None, continent=None, countries=None, country_sampling="balanced") -> dict:
     if preferred_language and preferred_language not in LANGUAGES: raise ValueError("Unsupported preferred_language")
     if persona and persona not in PERSONAS: raise ValueError("Unsupported persona")
     rng = profile_rng(seed, index)
@@ -700,8 +427,12 @@ def generate_profile(seed: int, index: int, country: str | None = None, age_rang
     # archetype in every country.
     geo_rng = profile_rng(seed, index, "geo")
     age_rng = profile_rng(seed, index, "age")
-    context = get_context(geo_rng, country_mode, country, region, continent, countries)
-    age = _age(age_rng, age_range, context); stage = _stage(age)
+    context = get_context(geo_rng, country_mode, country, region, continent, countries, country_sampling)
+    ref = economy.country(context.country_code)
+    age, sex = economy.draw_age_sex(age_rng, context.country_code, age_range)
+    gender = economy.draw_gender(age_rng, sex)
+    # Labour, pay and household draws also use their own stream.
+    work_rng = profile_rng(seed, index, "work")
     # Shared latent persona factors (joint model): these shape both the
     # personality anchor below and entertainment/media choice later.
     # Drawn before geography so they never depend on country.
@@ -726,65 +457,83 @@ def generate_profile(seed: int, index: int, country: str | None = None, age_rang
     # We do not overwrite anchor with derived to preserve archetype → traits direction
     # Step 2: Language (geography-conditioned with migration probability, never deterministic)
     language = preferred_language or choose_language(rng, list(context.languages), context.state, context.city)
-    # Step 3: Education chain (age → education → field)
-    education, years_of_education, graduation_status = _education_for_stage(rng, stage, age, traits, context)
-    field_of_study = _field_of_study(rng, education, traits)
-    institution_type = choose(rng, ["Public", "Private", "Professional institute"], [42,38,20]) if education != "School education" else choose(rng, ["Public","Private"], [62,38])
-    # Adjust institution by SES proxy (income_factor not yet known, use traits as proxy)
-    # academic orientation / quality later
-
-    # Step 4: Family/Household (age/life stage + SES proxy) - SES preliminary via education
-    prelim_ses = _clip(EDUCATION_EDU_SCORE[education]*0.55 + traits["planning_orientation"]*0.15 + traits["conscientiousness"]*0.15 + rng.uniform(-0.07,0.07))
-    marital, children, dependents, household_size, family_type, living_arrangement, parents_in_house, siblings = _family_generation(rng, age, stage, context, traits, prelim_ses)
-
-    # Step 5: Career chain (education→field→industry→career→experience)
-    employment, industry, career, experience, employer_type, work_mode, weekly_hours, leadership_status, job_stability, growth_orientation = _housekeeping_career(rng, age, stage, education, field_of_study, traits, context)
-
-    # Step 6: Socioeconomic state (intermediate driver)
-    edu_score = EDUCATION_EDU_SCORE[education]
-    career_score = CAREER_SCORE.get(career, 0.3)
-    exp_score = _clip(min(experience, 20) / 20)
-    # income_factor not yet known; use proxy SES then update after income
-    ses = _clip(0.32 * edu_score + 0.22 * career_score + 0.15 * exp_score + 0.12 * traits["conscientiousness"] + 0.10 * prelim_ses + 0.09 * (context.digital_access))
-    # Allow slight geographic cost adjustment
-    ses = _clip(ses + (context.cost_factor - 0.7) * 0.04 + rng.gauss(0, 0.05))
-    # Fix employer_type levels etc for retired/student handled
-
-    # Step 7: Income (education+field+industry+experience+career+employment+SES+geography)
-    annual_income = _income_model(rng, context, education, field_of_study, industry, career, experience, employment, traits, ses, age, weekly_hours)
-    monthly_income = annual_income // 12 if annual_income else 0
-    household_income = annual_income + (int(annual_income * rng.uniform(.22, .88)) if marital == "Married" and employment not in {"School student","Student"} else 0)
-    # Update income_factor and SES with realized income
-    income_factor = _clip(annual_income / (context.income_scale * 2.8) if context.income_scale else 0)
-    # Refine SES with income_factor
-    ses = _clip(0.45 * ses + 0.45 * income_factor + 0.10 * edu_score)
-    # Re-derive some SES-dependent categorical fields after income known
-    # Housing adjustment already done via living_arrangement but keep consistent
-    # Recalculate living if mismatch with income_factor extreme
-    if monthly_income > 0:
-        # Ensure owned vs rented aligns loosely with SES/income_factor
-        pass
-
-    # Finance (support-aware: zero personal income does not imply zero spending)
-    financial_support = financial_support_for(rng, employment, monthly_income)
-    # expense_ratio conditional on children, luxury, planning, household, ses
-    expense_ratio = _clip(0.36 + children * 0.055 + traits["luxury_orientation"]*0.16 - traits["planning_orientation"]*0.13 + (0.05 if household_size>4 else 0) - ses*0.04 + rng.gauss(0,0.04))
-    expense_ratio = max(0.28, min(0.92, expense_ratio))
-    if monthly_income:
-        expenses = int(monthly_income * expense_ratio)
-        savings = monthly_income - expenses
-        # ensure savings non-negative (allow small negative jitter then clip)
-        if savings < 0: savings = 0; expenses = monthly_income
-    elif financial_support in ("Family support", "Scholarship/stipend", "Self-funded", "Pension/savings"):
-        # Supported with no personal income: probabilistic non-zero spending, no savings.
-        expenses = supported_student_expenses(rng, context.income_scale) if rng.random() < 0.72 else 0
-        savings = 0
+    # Step 3: attainment -> labour status -> occupation -> pay (all country tables)
+    urban = context.urban_rural == "Urban"
+    tilt = traits["conscientiousness"] + traits["openness"] - MEAN_TILT
+    level = economy.draw_education(work_rng, ref, sex, age, tilt)
+    status = economy.draw_labour_status(work_rng, ref, sex, age)
+    education, years_of_education, graduation_status, level = _education_record(work_rng, level, age, status)
+    institution_type = choose(work_rng, ["Public", "Private", "Professional institute"], [42, 38, 20]) if level >= 4 else "Not applicable" if years_of_education == 0 else choose(work_rng, ["Public", "Private"], [72, 28])
+    worked = status in ("Employed", "Unemployed", "Retired")
+    experience = economy.draw_experience(work_rng, ref, sex, age if status != "Retired" else min(age, 62), level) if worked else 0
+    merit = (traits["conscientiousness"] + traits["planning_orientation"]) / 2
+    isco, isic_section, informal = "", "", False
+    if status == "Employed":
+        job = economy.draw_job(work_rng, ref, sex, age, level, urban, experience, (merit - MEAN_MERIT) / SD_MERIT)
+        isco, isic_section, informal = job["isco"], job["isic"], job["informal"]
+        titles = economy.snapshot()["isco_titles"]
+        occupation, job_function = titles[isco], titles[isco[:3]]
+        industry = economy.assumptions()["isic_labels"][isic_section]
+        weekly_hours, own_ppp = job["hours"], job["pay_ppp"]
+        if job["status"] == "Employee":
+            employment = "Employed full-time" if weekly_hours >= economy.PART_TIME_HOURS else "Employed part-time"
+            income_source = "Wage or salary"
+        elif job["status"] == "Contributing family worker":
+            employment, income_source = "Contributing family worker", "None"
+        else:
+            employment, income_source = "Self-employed", "Self-employment"
+        career = _career_level(work_rng, isco, experience, job["status"], merit)
+        employer_type, work_mode, leadership_status, job_stability, growth_orientation = _work_attributes(work_rng, job, career, employment, experience, age, traits)
     else:
-        expenses = 0
+        employment = "School student" if status == "Student" and education == "School education" else status
+        own_ppp, income_source = economy.other_income(work_rng, ref, status, age)
+        occupation, industry, job_function, weekly_hours = employment, "Not applicable", "Not applicable", 0
+        career = "Former professional" if status == "Retired" or (status == "Unemployed" and experience) else "None"
+        employer_type = {"Student": "University/Internship", "School student": "School"}.get(employment, employment)
+        work_mode, leadership_status, job_stability = "Not applicable", "Not applicable", "Low"
+        growth_orientation = "Low" if status == "Retired" else _category((traits["novelty_seeking"] + traits["planning_orientation"]) / 2)
+    field_of_study = _field_of_study(work_rng, level, traits, isco)
+    # Monthly local-currency income is drawn once; annual is exactly twelve times it.
+    monthly_income = max(1, round(own_ppp * ref["ppp"])) if own_ppp > 0 else 0
+    annual_income = monthly_income * 12
+
+    # Step 4: family and household
+    marital = economy.draw_marital(work_rng, ref, sex, age)
+    children = economy.draw_children(work_rng, ref, sex, age, marital, reference_date.year)
+    home = economy.draw_household(work_rng, context.country_code, sex, age, marital, children)
+    household_size, parents_in_house = home["size"], home["parents"] > 0
+    rank = math.log(own_ppp / ref["median_ppp"]) / 0.8 if own_ppp > 0 else 0.0
+    rank = max(-2.0, min(2.0, rank))
+    other_sex = "M" if sex == "F" else "F"
+    members = []
+    if home["partner"]:
+        members.append(economy.draw_member_income(work_rng, ref, other_sex, 0 if age < 22 else 1 if age < 55 else 2 if age < 65 else 3, rank))
+    for k in range(home["parents"]):
+        members.append(economy.draw_member_income(work_rng, ref, "M" if k == 0 else "F", 1 if age < 30 else 2 if age < 40 else 3, rank / 2))
+    for _ in range(home["others"]):      # other adults and children of relatives
+        members.append(economy.draw_member_income(work_rng, ref, choose(work_rng, ["F", "M"]), 1, rank / 2) if work_rng.random() < 0.55 else 0.0)
+    household_earners = sum(m > 0 for m in members) + (own_ppp > 0)
+    dependents = household_size - 1 - sum(m > 0 for m in members)
+
+    # Step 5: household budget (income of all earners, living costs, savings)
+    household_ppp, consumption_ppp = economy.household_budget(work_rng, ref, household_size, own_ppp, sum(members), traits["planning_orientation"])
+    household_income = annual_income + 12 * round(sum(members) * ref["ppp"])
+    financial_support = financial_support_for(work_rng, employment, monthly_income, household_ppp > 0)
+    if monthly_income:
+        # Own share of household consumption follows own share of household income.
+        expenses = max(1, round(consumption_ppp * (own_ppp / household_ppp) * ref["ppp"]))
+        savings = monthly_income - expenses
+    else:
+        expenses = max(1, round(consumption_ppp / household_size * ref["ppp"])) if financial_support != "None" else 0
         savings = 0
 
-    # Life stage reconciliation: age anchor adjusted by realised career state.
-    life_stage = resolve_life_stage(rng, age, experience, career, employment, stage)
+    # Step 6: socioeconomic state used by the behavioural layer
+    edu_score = EDUCATION_EDU_SCORE[education]
+    income_factor = _clip(annual_income / (context.income_scale * 2.2))
+    household_factor = _clip(household_income / household_size ** 0.5 / (context.income_scale * 2.2))
+    ses = _clip(0.30 * edu_score + 0.20 * CAREER_SCORE.get(career, 0.3) + 0.30 * household_factor + 0.20 * income_factor + rng.gauss(0, 0.05))
+    family_type, living_arrangement = _household_labels(work_rng, home, marital, children, age, ses)
+    life_stage = resolve_life_stage(rng, age, experience, career, employment, _base_stage(age, status))
 
     # Persona - behavior first (traits/culture/age) then geography platform mapping
     # Weight personas by traits + shared entertainment latents, not country.
@@ -803,16 +552,8 @@ def generate_profile(seed: int, index: int, country: str | None = None, age_rang
         if name == "Horror Fan": w += 0.7 * traits["risk_tolerance"] + 0.5 * media_appetite if age<38 else -0.3
         persona_weights.append(max(0.2, w))
     persona_value = persona or choose(rng, PERSONA_NAMES, persona_weights)
-    if employment in {"School student", "Student", "Retired"}:
-        job_function = "Not applicable"
-        occupation = employment
-    else:
-        job_function = job_function_for_industry(rng, industry, field_of_study, career)
-        occupation = occupation_title(career, industry, job_function, employment)
-    professional_training = professional_training_for(rng, education, industry, career, experience) if employment not in {"School student", "Student"} else ("In progress" if employment == "Student" else "Not applicable")
-    # Completed levels carry their full duration; in-progress study carries
-    # only the years actually completed so far (never more than age allows).
-    degree_years = years_of_education
+    professional_training = ("In progress" if employment == "Student" else "Not applicable" if not worked
+                             else professional_training_for(work_rng, education, industry, career, experience))
     # Average order value in local currency: a share of the country's typical
     # monthly income, never more than 40% of the person's own monthly income.
     monthly_scale = context.income_scale / 12
@@ -828,17 +569,17 @@ def generate_profile(seed: int, index: int, country: str | None = None, age_rang
     preferred_ott_platform = _conditional_platform(rng, context, language, traits)
 
     profile = {
-        "personality_name": personality_name, "profile_id": "", "profile_schema_version": PROFILE_SCHEMA_VERSION, "generation_reference_date": reference_date.isoformat(), "age": age, "age_band": next(f"{a}-{b}" for a,b,_ in AGE_BANDS if a <= age <= b), "date_of_birth": _date_of_birth_for_age(rng, age, reference_date).isoformat(), "gender": _gender_draw(rng, context), "country": context.country, "country_code": context.country_code, "state": context.state, "city": context.city, "region": context.region, "urban_rural": context.urban_rural, "nationality": context.nationality, "primary_language": language, "preferred_language": language if traits["cultural_openness"] < .65 else choose_language(rng, list(context.languages), context.state, context.city), "population_segment": "Working professional" if employment.startswith("Employed") and career != "None" else life_stage, "life_stage": life_stage,
-        "marital_status": marital, "relationship_status": "Married" if marital == "Married" else marital, "number_of_children": children, "dependents_count": dependents, "household_size": household_size, "family_type": family_type, "living_arrangement": living_arrangement, "parents_in_household": parents_in_house, "siblings_count": siblings,
-        "education_level": education, "highest_degree": education, "field_of_study": field_of_study, "institution_type": institution_type, "graduation_status": graduation_status, "years_of_education": degree_years, "academic_orientation": _category((traits["openness"] + traits["conscientiousness"]) / 2), "education_quality": _category(.35 + income_factor * .28 + traits["conscientiousness"] * .22 + edu_score*0.15),
-        "employment_status": employment, "occupation": occupation, "industry": industry, "job_function": job_function, "professional_training": professional_training, "career_level": career, "years_of_experience": experience, "employer_type": employer_type, "work_mode": work_mode, "weekly_work_hours": weekly_hours, "leadership_status": leadership_status, "job_stability": job_stability, "career_growth_orientation": growth_orientation,
-        "annual_income": annual_income, "monthly_income": monthly_income,         "income_band": "Limited" if annual_income < context.income_scale*0.45 else "Modest" if annual_income < context.income_scale*0.85 else "Comfortable" if annual_income < context.income_scale*1.6 else "Affluent", "household_income": household_income, "financial_support_source": financial_support, "monthly_expenses": expenses, "monthly_savings": savings, "savings_rate": round(savings / monthly_income, 3) if monthly_income else 0, "financial_stability": _category((traits["planning_orientation"] + min(savings / max(monthly_income,1) * 2, 1)) / 2), "spending_power": _category(_clip(0.55*income_factor+0.45*ses)), "price_sensitivity": traits["price_sensitivity"], "financial_risk_tolerance": _category(traits["risk_tolerance"]), "investment_interest": _category(_clip(0.42*income_factor + 0.38*traits["risk_tolerance"] + 0.20*ses)), "credit_behavior": _category((income_factor + traits["conscientiousness"]) / 2),
-        "shopping_frequency": _category(_clip(0.42*income_factor + 0.32*traits["digital_adoption"] + 0.16*ses + 0.10*traits["social_orientation"])), "online_shopping_frequency": _category(_clip(0.65*traits["digital_adoption"]+0.20*income_factor+0.15*ses)), "offline_shopping_frequency": _category(traits["social_orientation"] *0.7 + (0.3 if context.shopping_ecosystems else 0)), "preferred_marketplace": "Value marketplace" if traits["price_sensitivity"] > .58 else "Brand marketplace" if traits["luxury_orientation"]>0.58 else choose(rng, ["Value marketplace","Brand marketplace","Balanced marketplace"], [32,28,40]), "preferred_category": "Home and family" if children else "Electronics" if traits["technology_affinity"] > .62 else "Fashion" if traits["luxury_orientation"]>0.56 else choose(rng, ["Home and family","Electronics","Fashion","Groceries"], [22,28,24,26]), "average_order_value": average_order_value, "discount_sensitivity": _category(traits["price_sensitivity"]), "brand_loyalty": _category(_clip(0.45*traits["conscientiousness"] + 0.25*(1-traits["price_sensitivity"]) + 0.20*income_factor +0.10*ses)), "impulse_buying": _category(1 - traits["planning_orientation"]*0.75 - traits["conscientiousness"]*0.15 + traits["risk_tolerance"]*0.10),         "research_before_purchase": _category((traits["openness"] + traits["planning_orientation"]) / 2), "research_intensity": _category((traits["openness"] + traits["planning_orientation"]) / 2), "premium_preference": _category(_clip(0.42*income_factor + 0.36*traits["luxury_orientation"] +0.22*ses)), "cart_abandonment_tendency": _category(_clip(0.55*traits["price_sensitivity"]+0.25*(1-traits["planning_orientation"])+0.20*(1-income_factor))),
+        "personality_name": personality_name, "profile_id": "", "profile_schema_version": PROFILE_SCHEMA_VERSION, "generation_reference_date": reference_date.isoformat(), "age": age, "age_band": next(f"{a}-{b}" for a,b in AGE_BANDS if a <= age <= b), "date_of_birth": _date_of_birth_for_age(rng, age, reference_date).isoformat(), "gender": gender, "country": context.country, "country_code": context.country_code, "m49_code": ref["m49"]["m49"], "state": context.state, "city": context.city, "region": context.region, "nationality": context.nationality, "primary_language": language, "preferred_language": language if traits["cultural_openness"] < .65 else choose_language(rng, list(context.languages), context.state, context.city), "life_stage": life_stage,
+        "marital_status": marital, "number_of_children": children, "dependents_count": dependents, "household_size": household_size, "family_type": family_type, "living_arrangement": living_arrangement, "parents_in_household": parents_in_house,
+        "education_level": education, "field_of_study": field_of_study, "institution_type": institution_type, "graduation_status": graduation_status, "years_of_education": years_of_education,
+        "employment_status": employment, "labour_force_status": "Employed" if status == "Employed" else "Unemployed" if status == "Unemployed" else "Outside the labour force", "informal_employment": informal, "occupation": occupation, "isco_code": isco or "Not applicable", "isic_section": isic_section or "Not applicable", "industry": industry, "job_function": job_function, "professional_training": professional_training, "career_level": career, "years_of_experience": experience, "employer_type": employer_type, "work_mode": work_mode, "weekly_work_hours": weekly_hours, "leadership_status": leadership_status, "job_stability": job_stability, "career_growth_orientation": growth_orientation,
+        "annual_income": annual_income, "monthly_income": monthly_income, "income_source": income_source, "household_earners": household_earners, "income_band": "Limited" if annual_income < context.income_scale*0.5 else "Modest" if annual_income < context.income_scale*1.0 else "Comfortable" if annual_income < context.income_scale*2.0 else "Affluent", "household_income": household_income, "financial_support_source": financial_support, "monthly_expenses": expenses, "monthly_savings": savings, "savings_rate": round(max(-1.0, savings / monthly_income), 3) if monthly_income else 0, "financial_stability": _category((traits["planning_orientation"] + max(-1, min(savings / max(monthly_income,1) * 2, 1))) / 2), "spending_power": _category(_clip(0.55*income_factor+0.45*ses)), "price_sensitivity": traits["price_sensitivity"], "financial_risk_tolerance": _category(traits["risk_tolerance"]), "investment_interest": _category(_clip(0.42*income_factor + 0.38*traits["risk_tolerance"] + 0.20*ses)), "credit_behavior": _category((income_factor + traits["conscientiousness"]) / 2),
+        "shopping_frequency": _category(_clip(0.42*income_factor + 0.32*traits["digital_adoption"] + 0.16*ses + 0.10*traits["social_orientation"])), "online_shopping_frequency": _category(_clip(0.65*traits["digital_adoption"]+0.20*income_factor+0.15*ses)), "offline_shopping_frequency": _category(traits["social_orientation"] *0.7 + (0.3 if context.shopping_ecosystems else 0)), "preferred_marketplace": "Value marketplace" if traits["price_sensitivity"] > .58 else "Brand marketplace" if traits["luxury_orientation"]>0.58 else choose(rng, ["Value marketplace","Brand marketplace","Balanced marketplace"], [32,28,40]), "preferred_category": "Home and family" if children else "Electronics" if traits["technology_affinity"] > .62 else "Fashion" if traits["luxury_orientation"]>0.56 else choose(rng, ["Home and family","Electronics","Fashion","Groceries"], [22,28,24,26]), "average_order_value": average_order_value, "discount_sensitivity": _category(traits["price_sensitivity"]), "brand_loyalty": _category(_clip(0.45*traits["conscientiousness"] + 0.25*(1-traits["price_sensitivity"]) + 0.20*income_factor +0.10*ses)), "impulse_buying": _category(1 - traits["planning_orientation"]*0.75 - traits["conscientiousness"]*0.15 + traits["risk_tolerance"]*0.10),         "research_before_purchase": _category(0.40*traits["planning_orientation"] + 0.30*traits["conscientiousness"] + 0.30*traits["price_sensitivity"]), "research_intensity": _category((traits["openness"] + traits["planning_orientation"]) / 2), "premium_preference": _category(_clip(0.42*income_factor + 0.36*traits["luxury_orientation"] +0.22*ses)), "cart_abandonment_tendency": _category(_clip(0.55*traits["price_sensitivity"]+0.25*(1-traits["planning_orientation"])+0.20*(1-income_factor))),
         "technology_affinity": traits["technology_affinity"], "digital_adoption": traits["digital_adoption"], "daily_screen_time_hours": round(max(0.8, 1.2 + traits["digital_adoption"] * 6.2 - max(age-50,0)*.038 + (0.6 if employment in {"Student","School student"} else 0) + rng.gauss(0,0.45)), 1), "device_preference": "Smartphone-first" if traits["technology_affinity"] < .60 else "Multi-device", "ai_interest": _category((traits["technology_affinity"] + traits["openness"]) / 2), "social_media_activity": _category((traits["social_orientation"] + traits["digital_adoption"]) / 2), "instagram_usage": _category((traits["social_orientation"] + (1 if age < 40 else .36)) / 2), "youtube_usage": _category(traits["digital_adoption"]), "facebook_usage": _category(.68 if age > 42 else .34), "linkedin_usage": _category(.74 if employment.startswith("Employed") else .28), "messaging_frequency": _category(traits["social_orientation"]), "content_creation": _category((traits["openness"] + traits["social_orientation"]) / 2), "influencer_following": _category(traits["novelty_seeking"]*0.7 + traits["social_orientation"]*0.3),
         "entertainment_persona": persona_value, "preferred_ott_platform": preferred_ott_platform, "preferred_movie_genres": PERSONAS[persona_value][:2], "streaming_hours_weekly": round(max(1.2, 1.8 + traits["digital_adoption"] * 13.5 + traits["openness"]*2.1 + rng.gauss(0,1.2)), 1), "gaming_frequency": _category(traits["technology_affinity"] * (1.05 if age < 40 else .62) + traits["novelty_seeking"]*0.12), "music_frequency": _category((traits["openness"] + traits["digital_adoption"]) / 2), "preferred_music_genre": choose(rng, ["Film music", "Pop", "Indie", "Regional", "Classical", "Hip-hop", "Electronic"], [18,24,14,18,8,10,8]), "regional_music_preference": _category(.48 + (.22 if language != "English" else 0) + traits["cultural_openness"]*0.18), "international_music_preference": _category(traits["cultural_openness"]*0.75 + traits["openness"]*0.25),
-        "dining_frequency": _category(_clip(0.42*income_factor + 0.32*traits["social_orientation"] + 0.14*ses +0.12*traits["openness"])), "vegetarian_preference": _vegetarian_choice(rng, context, traits["health_orientation"], age), "food_experimentation": _category(_clip(traits["openness"]*0.62 + traits["cultural_openness"]*0.28 + traits["novelty_seeking"]*0.10)), "travel_frequency": _category(domain_bases["travel"]), "preferred_destination_type": "Family and relaxation" if children else "Culture and cities" if traits["cultural_openness"] > .62 else "Nature and short breaks" if traits["environmental_awareness"]>0.60 else "Adventure" if traits["risk_tolerance"]>0.66 else choose(rng, ["Culture and cities","Nature and short breaks","Relaxation"], [34,32,34]), "travel_budget": _category(_clip(0.58*income_factor+0.22*ses+0.20*traits["luxury_orientation"])), "planning_behavior": _category(traits["planning_orientation"]), "booking_behavior": "Digital self-service" if traits["digital_adoption"] > .52 else "Assisted booking", "adventure_interest": _category((traits["risk_tolerance"] + traits["novelty_seeking"]) / 2), "home_ownership": _home_ownership_for(living_arrangement), "housing_type": _housing_choice(rng, context, income_factor, household_size, ses), "neighborhood_type": "Urban residential" if context.urban_rural=="Urban" else "Rural/Semi-urban",
-        "currency": context.currency, "cultural_context": context.region, "religious_affiliation": choose(rng, list(context.religions)), "local_food_pattern": local_food_pattern, "available_payment_method": available_payment_method, "primary_transport_mode": primary_transport_mode, "transport_infrastructure": "High access" if context.digital_access > .80 else "Moderate access" if context.digital_access>0.65 else "Mixed access", 
-        **{key: _trait_label(key, value) for key, value in traits.items()}, "decision_speed": _category(0.55*traits["risk_tolerance"]+0.30*(1-traits["planning_orientation"])+0.15*traits["extraversion"]), "comparison_behavior": _category(0.50*traits["planning_orientation"]+0.30*traits["openness"]+0.20*traits["conscientiousness"]), "analytical_orientation": _category((traits["openness"] + traits["planning_orientation"]) / 2), "recommendation_dependence": _category(traits["social_orientation"]*0.75 + traits["agreeableness"]*0.25), "brand_trust": _category(0.55*traits["conscientiousness"]+0.25*traits["agreeableness"]+0.20*income_factor), "information_seeking": _category(traits["openness"]*0.68 + traits["planning_orientation"]*0.32), "digital_payment_preference": _category(_clip(0.68*traits["digital_adoption"]+0.18*income_factor+0.14*ses)), "card_usage": _category(_clip(0.42*income_factor + 0.38*traits["digital_adoption"] + 0.20*ses)), "wallet_usage": _category(_clip(0.72*traits["digital_adoption"]+0.18*income_factor+0.10*ses)), "cash_usage": _category(_clip(0.65*(1-traits["digital_adoption"])+0.20*(1-income_factor)+0.15*(1-ses))), "recurring_payment_behavior": _category((traits["digital_adoption"] + traits["conscientiousness"]) / 2), "pet_ownership": "Yes" if rng.random() < (0.18 + (0.10 if household_size>2 and income_factor>0.35 else 0) + (0.06 if context.housing_types and "Independent house" in context.housing_types else 0)) else "No", "hobby_count": max(1, round(1 + (traits["openness"] + traits["social_orientation"]) * 2.8 + rng.gauss(0,0.45))), "reading_frequency": _category(0.68*traits["openness"]+0.32*traits["planning_orientation"]), "sports_interest": _category((traits["health_orientation"] + traits["social_orientation"]) / 2), "photography_interest": _category((traits["openness"] + traits["cultural_openness"]) / 2), "creative_interest": _category(traits["openness"]*0.78 + traits["novelty_seeking"]*0.22), "volunteering_interest": _category(0.62*traits["agreeableness"]+0.28*traits["environmental_awareness"]+0.10*traits["social_orientation"]),
+        "dining_frequency": _category(_clip(0.42*income_factor + 0.32*traits["social_orientation"] + 0.14*ses +0.12*traits["openness"])), "vegetarian_preference": _vegetarian_choice(rng, context, traits["health_orientation"], age), "food_experimentation": _category(_clip(traits["openness"]*0.62 + traits["cultural_openness"]*0.28 + traits["novelty_seeking"]*0.10)), "travel_frequency": _category(domain_bases["travel"]), "preferred_destination_type": "Family and relaxation" if children else "Culture and cities" if traits["cultural_openness"] > .62 else "Nature and short breaks" if traits["environmental_awareness"]>0.60 else "Adventure" if traits["risk_tolerance"]>0.66 else choose(rng, ["Culture and cities","Nature and short breaks","Relaxation"], [34,32,34]), "travel_budget": _category(_clip(0.58*income_factor+0.22*ses+0.20*traits["luxury_orientation"])), "planning_behavior": _category(traits["planning_orientation"]), "booking_behavior": "Digital self-service" if traits["digital_adoption"] > .52 else "Assisted booking", "adventure_interest": _category((traits["risk_tolerance"] + traits["novelty_seeking"]) / 2), "home_ownership": _home_ownership_for(living_arrangement), "housing_type": _housing_choice(rng, context, income_factor, household_size, ses),
+        "currency": context.currency, "religious_affiliation": choose(rng, list(context.religions)), "local_food_pattern": local_food_pattern, "available_payment_method": available_payment_method, "primary_transport_mode": primary_transport_mode, 
+        **{key: _trait_label(key, value) for key, value in traits.items()}, "decision_speed": _category(0.55*traits["risk_tolerance"]+0.30*(1-traits["planning_orientation"])+0.15*traits["extraversion"]), "comparison_behavior": _category(0.50*traits["planning_orientation"]+0.30*traits["openness"]+0.20*traits["conscientiousness"]), "analytical_orientation": _category(0.45*traits["openness"] + 0.35*traits["conscientiousness"] + 0.20*traits["planning_orientation"]), "recommendation_dependence": _category(traits["social_orientation"]*0.75 + traits["agreeableness"]*0.25), "brand_trust": _category(0.55*traits["conscientiousness"]+0.25*traits["agreeableness"]+0.20*income_factor), "information_seeking": _category(traits["openness"]*0.68 + traits["planning_orientation"]*0.32), "digital_payment_preference": _category(_clip(0.68*traits["digital_adoption"]+0.18*income_factor+0.14*ses)), "card_usage": _category(_clip(0.42*income_factor + 0.38*traits["digital_adoption"] + 0.20*ses)), "wallet_usage": _category(_clip(0.72*traits["digital_adoption"]+0.18*income_factor+0.10*ses)), "cash_usage": _category(_clip(0.65*(1-traits["digital_adoption"])+0.20*(1-income_factor)+0.15*(1-ses))), "recurring_payment_behavior": _category((traits["digital_adoption"] + traits["conscientiousness"]) / 2), "pet_ownership": "Yes" if rng.random() < (0.18 + (0.10 if household_size>2 and income_factor>0.35 else 0) + (0.06 if context.housing_types and "Independent house" in context.housing_types else 0)) else "No", "hobby_count": max(1, round(1 + (traits["openness"] + traits["social_orientation"]) * 2.8 + rng.gauss(0,0.45))), "reading_frequency": _category(0.60*traits["openness"]+0.15*traits["conscientiousness"]+0.25*edu_score), "sports_interest": _category((traits["health_orientation"] + traits["social_orientation"]) / 2), "photography_interest": _category((traits["openness"] + traits["cultural_openness"]) / 2), "creative_interest": _category(traits["openness"]*0.78 + traits["novelty_seeking"]*0.22), "volunteering_interest": _category(0.62*traits["agreeableness"]+0.28*traits["environmental_awareness"]+0.10*traits["social_orientation"]),
     }
     # Ensure housing consistency: a personal owner does not occupy shared housing.
     if profile["home_ownership"] == "Owner" and profile["housing_type"] == "Shared/compact home":
@@ -947,7 +688,7 @@ def _is_excessive_moderate(profile: dict) -> bool:
     mods = sum(1 for f in moderate_fields if profile.get(f) == "Moderate")
     return mods / len(moderate_fields) > 0.75
 
-def generate_profiles(count: int, seed: int, country=None, age_range=None, preferred_language=None, persona=None, workers=1, country_mode=None, region=None, continent=None, countries=None) -> list[dict]:
+def generate_profiles(count: int, seed: int, country=None, age_range=None, preferred_language=None, persona=None, workers=1, country_mode=None, region=None, continent=None, countries=None, country_sampling="balanced") -> list[dict]:
     profiles = []
     seen = set()
     # A bounded deterministic window gives O(N) duplicate diagnostics at every
@@ -958,7 +699,7 @@ def generate_profiles(count: int, seed: int, country=None, age_range=None, prefe
         while True:
             eff_seed = seed + attempts * 1000003
             eff_index = idx + 1 + attempts * 1009
-            p = generate_profile(eff_seed, eff_index, country, age_range, preferred_language, persona, country_mode, region, continent, countries)
+            p = generate_profile(eff_seed, eff_index, country, age_range, preferred_language, persona, country_mode, region, continent, countries, country_sampling)
             vec = _behavioral_vector(p)
             if vec in seen:
                 attempts += 1

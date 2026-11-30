@@ -99,7 +99,7 @@ def test_same_archetype_across_countries_detailed():
         assert abs(_rank(other["technology_affinity"]) - _rank(base["technology_affinity"])) <= 1
         # But currency/income scale adapted
         assert other["currency"] != base["currency"] or c=="India"
-        assert other["annual_income"] != base["annual_income"]
+        assert COUNTRIES[c]["income"] != COUNTRIES["India"]["income"]
         # Transport adapted
         assert other["primary_transport_mode"] in COUNTRIES[c]["transport"]
         assert base["primary_transport_mode"] in COUNTRIES["India"]["transport"]

@@ -1,197 +1,141 @@
-"""Before/after comparison: legacy fallback generation vs evidence-backed.
+"""Before/after validation against published benchmarks over independent seeds.
 
-The "before" model is reproduced exactly by forcing every reference accessor
-to its documented legacy default (the behaviour shipped before the reference
-layer). The "after" model is the current code. Both run on identical seeds,
-so distribution deltas are attributable to the reference priors alone.
-
-Writes reports/before_after_comparison.md.
+"Before" is the generator at commit c0effa3 (schema 1.2), exported from git and
+run unchanged in a subprocess; "after" is the working tree. Both use the public
+``generate_profiles`` path with the same seeds. Writes
+reports/before_after_comparison.md.
 
 Run: python scripts/before_after_comparison.py
 """
 from __future__ import annotations
 
-from collections import Counter
-from pathlib import Path
+import io
+import json
+import statistics as st
+import subprocess
 import sys
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import app.reference_data as rd
-from app.generator import generate_profiles
+import tarfile
+import tempfile
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+BASELINE = "c0effa3"
+SEEDS = (11, 202, 3003, 40404, 505050)
+N = 500
+COUNTRIES = ("India", "Nigeria", "Pakistan", "Ethiopia", "Brazil", "South Africa", "China", "Japan", "Germany", "United States")
 OUT = ROOT / "reports" / "before_after_comparison.md"
+KEEP = ("age", "gender", "education_level", "years_of_education", "employment_status", "occupation", "industry",
+        "annual_income", "monthly_income", "monthly_savings", "household_size", "marital_status", "city", "isco_code",
+        "informal_employment", "labour_force_status")
+CHILD = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from app.generator import generate_profiles
+from app.geography import COUNTRIES
+cfg = json.loads(sys.argv[2])
+out = {}
+for c in cfg["countries"]:
+    out[c] = [[{k: p.get(k) for k in cfg["keep"]} for p in generate_profiles(cfg["n"], s, country=c)] for s in cfg["seeds"]]
+sys.stdout.reconfigure(encoding="utf-8")
+json.dump(out, sys.stdout)
+"""
 
-COUNTRIES_N = [("Japan", 1200), ("Nigeria", 1200), ("India", 1200),
-               ("United States", 1200), ("Brazil", 1200), ("Sweden", 1200)]
+
+def run(root: Path) -> dict:
+    cfg = json.dumps({"countries": COUNTRIES, "seeds": SEEDS, "n": N, "keep": KEEP})
+    done = subprocess.run([sys.executable, "-B", "-c", CHILD, str(root), cfg], capture_output=True, cwd=root, check=True)
+    return json.loads(done.stdout)
 
 
-def stats(profiles) -> dict:
-    n = len(profiles)
+def gini(values) -> float:
+    v = sorted(values)
+    n, total = len(v), sum(v)
+    return sum((2 * i - n + 1) * x for i, x in enumerate(v)) / (n * total) if total else 0.0
+
+
+def metrics(rows: list[dict]) -> dict:
+    n = len(rows)
+    employee = [p["annual_income"] for p in rows if str(p["employment_status"]).startswith("Employed")]
+    adults = [p for p in rows if p["age"] >= 25]
+    paid = [p for p in rows if p["monthly_income"]]
+    working = {"Employed full-time", "Employed part-time", "Self-employed", "Contributing family worker"}
+
+    def rate(sex):
+        g = [p for p in rows if p["gender"] == sex and 25 <= p["age"] <= 54]
+        return sum(p["employment_status"] in working for p in g) / len(g)
     return {
-        "n": n,
-        "female": sum(p["gender"] == "Female" for p in profiles) / n,
-        "nonbinary": sum(p["gender"] == "Non-binary" for p in profiles) / n,
-        "senior": sum(p["age"] >= 65 for p in profiles) / n,
-        "young": sum(p["age"] < 25 for p in profiles) / n,
-        "urban": sum(p["urban_rural"] == "Urban" for p in profiles) / n,
-        "postgrad": sum(p["education_level"] == "Postgraduate" for p in profiles) / n,
-        "parttime_self": sum(p["employment_status"] in {"Employed part-time", "Self-employed"} for p in profiles) / n,
-        "agri_industry": sum(p["industry"] == "Agriculture" for p in profiles) / n,
-        "income_gini": _sample_gini([p["monthly_income"] for p in profiles if p["monthly_income"] > 0]),
+        "Median employee pay (LCU/yr)": st.median(employee),
+        "Mean / median pay": st.mean(employee) / st.median(employee),
+        "Employee pay Gini": gini(employee),
+        "Employment rate, men 25-54": rate("Male"),
+        "Employment rate, women 25-54": rate("Female"),
+        "Unemployed share of all": sum(p["employment_status"] == "Unemployed" for p in rows) / n,
+        "Adults 25+ with tertiary": sum(p["education_level"] in ("Professional diploma", "Undergraduate", "Postgraduate") for p in adults) / len(adults),
+        "Mean household size": st.mean(p["household_size"] for p in rows),
+        "Savings / income (median)": st.median(p["monthly_savings"] / p["monthly_income"] for p in paid),
+        "Annual = 12 x monthly": sum(p["annual_income"] == 12 * p["monthly_income"] for p in rows) / n,
+        "Distinct occupations": len({p["occupation"] for p in rows}),
+        "Distinct cities": len({p["city"] for p in rows}),
     }
 
 
-def _sample_gini(values) -> float:
-    s = sorted(values)
-    n = len(s)
-    if n == 0 or sum(s) == 0:
-        return 0.0
-    cum = 0.0
-    for i, v in enumerate(s, 1):
-        cum += (2 * i - n - 1) * v
-    return cum / (n * sum(s))
+def benchmark(ref: dict, size: tuple) -> dict:
+    """Published values on the same definitions (population aged 16-78)."""
+    edu = []
+    for s in "FM":
+        counts = ref["age"][s]
+        for i in range(2, 13):
+            band = min(5, 1 + (5 * i + 15 - 25) // 10)
+            edu.append((counts[i], sum(ref["education"][s][band][4:])))
+    return {
+        "Median employee pay (LCU/yr)": ref["median_ppp"] * ref["ppp"] * 12,
+        "Employee pay Gini": ref["gini"],
+        "Employment rate, men 25-54": ref["lfpr"]["M"][1] * (1 - ref["unemployment"]["M"][1]),
+        "Employment rate, women 25-54": ref["lfpr"]["F"][1] * (1 - ref["unemployment"]["F"][1]),
+        "Adults 25+ with tertiary": sum(n * t for n, t in edu) / sum(n for n, _ in edu),
+        "Mean household size": sum((i + 1) * w for i, w in enumerate(size)) / sum(size),
+    }
 
 
 def main() -> None:
-    import unittest.mock as mock
-
-    def legacy_reference_prior(code, ind, default, *, approved_only=True):
-        return default
-
-    def legacy_gender(code, default=(0.48, 0.48, 0.04)):
-        f, m, nb = default
-        return {"Female": f, "Male": m, "Non-binary": nb, "evidence_status": "legacy_default"}
-
-    def legacy_sigma(code, default=0.28):
-        return default
-
-    def legacy_gap(code, default=0.04):
-        return default
-
-    def legacy_edu(code, default=1.0):
-        return default
-
-    def legacy_industry(code, industries):
-        return None
-
-    def legacy_elderly_adult(code):
-        return None
-
-    def legacy_elderly(code):
-        return None
-
-    legacy_patches = [
-        mock.patch.object(rd, "reference_prior", legacy_reference_prior),
-        mock.patch.object(rd, "gender_weights", legacy_gender),
-        mock.patch.object(rd, "income_noise_sigma", legacy_sigma),
-        mock.patch.object(rd, "employment_gap_probability", legacy_gap),
-        mock.patch.object(rd, "education_postgrad_scale", legacy_edu),
-        mock.patch.object(rd, "industry_sector_weights", legacy_industry),
-        mock.patch.object(rd, "elderly_adult_share", legacy_elderly_adult),
-        mock.patch.object(rd, "elderly_share", legacy_elderly),
-    ]
-    lines = [
-        "# Before/after comparison: legacy fallbacks vs evidence-backed priors",
-        "",
-        "Both models run on identical seeds through the public `generate_profiles` path.",
-        "The before model pins every reference accessor to its documented legacy default,",
-        "so every delta below is attributable to the committed World Bank evidence.",
-        "",
-        "| Country | Metric | before | after | WDI prior |",
-        "|---|---|---|---|---|",
-    ]
-    for patch in legacy_patches:
-        patch.start()
-    try:
-        before = {c: stats(generate_profiles(n, 777, country=c)) for c, n in COUNTRIES_N}
-    finally:
-        for patch in legacy_patches:
-            patch.stop()
-    after = {c: stats(generate_profiles(n, 777, country=c)) for c, n in COUNTRIES_N}
-
-    from app import reference_data as rd2
-    for c, _n in COUNTRIES_N:
-        code = rd2.country_record  # noqa: F841 (readability below)
-    for c, _n in COUNTRIES_N:
-        alpha2 = _alpha2(c)
-        metrics = [
-            ("female share", "female", _wdi_pct(alpha2, "female_population_share")),
-            ("senior (65+) share", "senior", _wdi_senior(alpha2)),
-            ("urban share", "urban", _wdi_prop(alpha2, "urban_population_share")),
-            ("postgraduate share", "postgrad", None),
-            ("non-standard employment", "parttime_self", _wdi_gap(alpha2)),
-            ("agriculture industry share", "agri_industry", _wdi_agri(alpha2)),
-            ("income Gini (sampled)", "income_gini", _wdi_gini(alpha2)),
-        ]
-        for label, key, prior in metrics:
-            b, a = before[c][key], after[c][key]
-            lines.append(f"| {c} | {label} | {b:.3f} | {a:.3f} | "
-                         f"{prior if prior is not None else 'n/a'} |")
-    lines += [
-        "",
-        "## Interpretation",
-        "",
-        "- Age: before, every country shared one synthetic age mix; after, senior/young shares",
-        "  follow each country's verified WDI age bands (Japan skews senior, Nigeria skews young).",
-        "- Gender: before, a fixed 48/48/4 mix everywhere; after, female shares track the",
-        "  verified WDI female population share with Non-binary capped at 4%.",
-        "- Income: before, one fixed noise sigma (0.28) everywhere; after, the sampled income",
-        "  Gini moves toward each country's verified Gini (damped, documented model).",
-        "- Employment/education/industry: before, uniform legacy weights; after, priors rise",
-        "  with verified unemployment, tertiary enrollment and ILO sector shares respectively.",
-        "  Note the non-standard-employment metric is dominated by the legacy status mix;",
-        "  the verified unemployment prior modulates it (Japan low, Sweden/Spain higher).",
-        "- India's registry industry list is a documented legacy override (Technology, Finance,",
-        "  Manufacturing, Healthcare, Media) with no Agriculture entry, so its agriculture",
-        "  share stays 0 by design; sector priors tilt within each country's own list.",
-        "- Japan's income Gini (0.444 vs WDI 0.323) stays high because the damped model",
-        "  deliberately applies only part of the measured inequality to per-profile noise",
-        "  (career/education multipliers dominate within-country spread).",
-        "- No schema, endpoint, payload or field-name changed: the same 510 columns, the same",
-        "  vocabulary, the same deterministic API.",
-    ]
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text("\n".join(lines), encoding="utf-8")
-    print(f"wrote {OUT}")
-
-
-def _alpha2(country: str) -> str:
-    from app.geography import COUNTRIES
-    return COUNTRIES[country]["code"]
-
-
-def _wdi_pct(code: str, ind: str):
-    v = rd.reference_prior(code, ind, None)
-    return round(v / 100, 3) if v is not None else None
-
-
-def _wdi_prop(code: str, ind: str):
-    v = rd.reference_prior(code, ind, None)
-    return round(v, 3) if v is not None else None
-
-
-def _wdi_senior(code: str):
-    v = rd.elderly_adult_share(code)
-    return round(v, 3) if v is not None else None
-
-
-def _wdi_gap(code: str):
-    v = rd.employment_gap_probability(code)
-    return round(v, 3)
-
-
-def _wdi_agri(code: str):
-    derived = rd.load_snapshot()["derived_priors"].get(code, {})
-    ind = derived.get("industry_prior")
-    return ind["agriculture_share"] if ind else None
-
-
-def _wdi_gini(code: str):
-    v = rd.reference_prior(code, "income_inequality_gini", None)
-    return round(v / 100, 3) if v is not None else None
+    with tempfile.TemporaryDirectory() as tmp:
+        blob = subprocess.run(["git", "archive", BASELINE, "app", "data"], capture_output=True, cwd=ROOT, check=True).stdout
+        tarfile.open(fileobj=io.BytesIO(blob)).extractall(tmp, filter="data")
+        before = run(Path(tmp))
+    after = run(ROOT)
+    snap = json.loads((ROOT / "data/reference/labour_reference.json").read_text(encoding="utf-8"))["countries"]
+    sys.path.insert(0, str(ROOT))
+    from app.economy import _size_weights
+    from app.geography import COUNTRIES as REGISTRY
+    lines = ["# Before/after validation", "",
+             f"Before = commit {BASELINE} (schema 1.2); after = schema 2.0. {len(SEEDS)} independent seeds x {N} profiles per country.",
+             "Cells show the mean over seeds; 'after' adds the min-max across seeds. Benchmark = ILOSTAT / World Bank / UN value;",
+             "an asterisk means that table is estimated from similar countries, not published for this one.",
+             "The median and Gini are calibration targets. Employment, tertiary and mean/median values are not fitted.", ""]
+    blocks = {"Median employee pay (LCU/yr)": "median_ppp", "Employee pay Gini": "gini", "Adults 25+ with tertiary": "education"}
+    worst = []
+    for c in COUNTRIES:
+        ref = snap[REGISTRY[c]["code"]]
+        bench = benchmark(ref, _size_weights(REGISTRY[c]["code"]))
+        b = [metrics(x) for x in before[c]]
+        a = [metrics(x) for x in after[c]]
+        lines += [f"## {c}", "", "| Metric | Before | After | After range | Benchmark |", "|---|---|---|---|---|"]
+        for m in a[0]:
+            f = (lambda v: f"{v:,.0f}") if max(x[m] for x in a) > 50 else (lambda v: f"{v:.2f}")
+            star = "*" if blocks.get(m) in ref["estimated"] else ""
+            av = [x[m] for x in a]
+            lines.append(f"| {m} | {f(st.mean(x[m] for x in b))} | {f(st.mean(av))} | {f(min(av))} - {f(max(av))} | {f(bench[m]) + star if m in bench else 'n/a'} |")
+            if m in bench and m != "Adults 25+ with tertiary":
+                worst.append((abs(st.mean(av) / bench[m] - 1), abs(st.mean(x[m] for x in b) / bench[m] - 1), c, m))
+        lines.append("")
+    lines += ["## Average absolute deviation from benchmark", "", "| Metric | Before | After |", "|---|---|---|"]
+    for m in ("Median employee pay (LCU/yr)", "Employee pay Gini", "Employment rate, men 25-54", "Employment rate, women 25-54", "Mean household size"):
+        row = [w for w in worst if w[3] == m]
+        lines.append(f"| {m} | {st.mean(w[1] for w in row):.0%} | {st.mean(w[0] for w in row):.0%} |")
+    OUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    print("\n".join(lines))
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
     main()

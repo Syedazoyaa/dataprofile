@@ -1,0 +1,43 @@
+{
+  "_note": "Modelling choices with no country-level source. These are assumptions, not statistics; everything country-specific lives in labour_reference.json.",
+  "non_binary_share": 0.04,
+  "within_occupation_share": 0.5,
+  "experience_return_per_year": 0.008,
+  "trait_income_correlation": 0.15,
+  "pension_replacement_of_median_wage": 0.45,
+  "pension_log_sigma": 0.45,
+  "benefit_replacement_of_median_wage": 0.4,
+  "benefit_log_sigma": 0.35,
+  "spouse_income_correlation": 0.35,
+  "subsistence_ppp_dollars_per_person_day": 3.0,
+  "subsistence_note": "World Bank international poverty line (2021 PPP), used as the living-cost floor and converted with each country's PPP rate.",
+  "economies_of_scale_in_household_size": 0.75,
+  "marginal_propensity_to_consume": 0.82,
+  "marginal_propensity_spread": 0.09,
+  "owner_share_by_age": [[24, 0.05], [34, 0.28], [49, 0.55], [99, 0.72]],
+  "skill_min_education": {"2": 3, "21": 5, "22": 4, "221": 5, "225": 5, "226": 4, "23": 3, "231": 6, "24": 3, "25": 3, "26": 3, "261": 5, "1": 2, "3": 2, "321": 3, "35": 3, "4": 2},
+  "skill_min_age": {"1": 22, "11": 30, "2": 21, "221": 25, "231": 27, "261": 24, "3": 19, "54": 18},
+  "_isic_note": "ISCO sub-major groups whose ILO definition ties them to particular ISIC sections; multiplies the country's own ISIC-by-ISCO table.",
+  "isco_isic_affinity": {
+    "22": {"Q": 30}, "32": {"Q": 25}, "53": {"Q": 12, "P": 6, "T": 4}, "23": {"P": 40}, "61": {"A": 60}, "62": {"A": 60}, "63": {"A": 60},
+    "92": {"A": 60}, "71": {"F": 25}, "83": {"H": 15}, "52": {"G": 15}, "25": {"J": 15}, "35": {"J": 12}, "51": {"I": 8, "S": 5},
+    "91": {"T": 8, "N": 8, "I": 2}, "94": {"I": 25}, "81": {"C": 12, "B": 6}, "72": {"C": 8, "G": 4}, "75": {"C": 10}, "73": {"C": 10},
+    "54": {"O": 8, "N": 8}, "96": {"E": 6, "N": 3}, "93": {"F": 5, "C": 4, "H": 5}, "74": {"F": 3, "D": 6, "J": 2}, "14": {"I": 8, "G": 8},
+    "82": {"C": 20}, "34": {"O": 2, "R": 5}, "26": {"O": 2, "R": 4, "J": 3, "M": 3}
+  },
+  "isco_isic_excluded": {
+    "22": "ABCDEFHIKL", "23": "ABCDEFGHIKL", "61": "BCDEFGHIJKLMOPQRST", "62": "BCDEFGHIJKLMOPQRST", "63": "BCDEFGHIJKLMNOPQRST", "92": "BDEFGHIJKLMOPQRST",
+    "94": "ABDEFJKL", "71": "AIKQPJ", "81": "AIKPQO", "82": "AIKPQO", "53": "ABCDEFGHJK", "52": "AOP", "25": "AT", "11": "AT", "12": "T", "13": "T", "21": "T", "24": "T", "26": "AT", "72": "AKT", "31": "T", "33": "T", "32": "ABCDEFHJKL", "41": "T", "42": "T", "43": "T", "44": "T", "93": "AKPQT", "83": "T", "73": "T", "74": "T", "75": "T", "96": "T", "34": "A", "14": "AT", "35": "T"
+  },
+  "isic_labels": {
+    "A": "Agriculture", "B": "Mining and quarrying", "C": "Manufacturing", "D": "Energy", "E": "Water and waste management", "F": "Construction",
+    "G": "Retail and trade", "H": "Transport and logistics", "I": "Hospitality", "J": "Information technology and media", "K": "Finance",
+    "L": "Real estate", "M": "Professional services", "N": "Administrative services", "O": "Government", "P": "Education", "Q": "Healthcare",
+    "R": "Arts and recreation", "S": "Other services", "T": "Household services"
+  },
+  "field_of_study_by_isco": {
+    "21": {"Engineering": 5, "Science": 4}, "22": {"Healthcare": 12}, "23": {"Arts and humanities": 4, "Science": 4}, "24": {"Business": 6, "Commerce": 5},
+    "25": {"Engineering": 8, "Science": 3}, "26": {"Arts and humanities": 8}, "31": {"Engineering": 6}, "32": {"Healthcare": 10}, "33": {"Business": 5, "Commerce": 6},
+    "35": {"Engineering": 6}, "12": {"Business": 6, "Commerce": 4}, "13": {"Engineering": 3, "Business": 3}, "41": {"Commerce": 3}, "43": {"Commerce": 5}, "53": {"Healthcare": 4}
+  }
+}

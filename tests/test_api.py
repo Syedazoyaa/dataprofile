@@ -9,7 +9,7 @@ def test_health_personas_and_json_generation():
     assert len(personas) > 5
     response = client.post("/generate", json={"count": 2, "seed": 42})
     assert response.status_code == 200
-    assert response.json()["feature_count"] >= 500
+    assert response.json()["feature_count"] >= 450
     assert len(response.json()["profiles"]) == 2
 
 def test_invalid_request_controls_are_rejected():

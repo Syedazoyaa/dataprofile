@@ -76,9 +76,6 @@ def test_fallback_returns_default_untouched_and_flagged():
     assert rd.reference_prior("VA", "internet_use_share", 0.42) == 0.42
     assert rd.elderly_share("VA") is None
     assert rd.elderly_adult_share("VA") is None
-    assert rd.income_noise_sigma("VA") == 0.28
-    assert rd.employment_gap_probability("VA") == 0.04
-    assert rd.education_postgrad_scale("VA") == 1.0
     gw = rd.gender_weights("VA")
     assert (gw["Female"], gw["Male"], gw["Non-binary"]) == (0.48, 0.48, 0.04)
     assert gw["evidence_status"] == "legacy_default"
@@ -145,48 +142,6 @@ def test_elderly_adult_share_renormalisation():
     assert adult > rd.elderly_adult_share("NG") * 3
 
 
-def test_income_noise_sigma_from_gini():
-    gini_bra = rd.reference_prior("BR", "income_inequality_gini", None)
-    sigma_bra = rd.income_noise_sigma("BR")
-    sigma_swe = rd.income_noise_sigma("SE")
-    # documented damped model: 0.28 + (sqrt(2)*Phi^-1((G+1)/2) - 0.55)*0.35
-    expected = 0.28 + (math.sqrt(2.0) * _phi_inv((gini_bra / 100 + 1) / 2) - 0.55) * 0.35
-    assert abs(sigma_bra - expected) < 1e-3
-    # clamped bounds
-    assert 0.18 <= sigma_bra <= 0.62 and 0.18 <= sigma_swe <= 0.62
-    # unequal countries spread incomes more than equal ones
-    gini_swe = rd.reference_prior("SE", "income_inequality_gini", None)
-    if gini_swe < gini_bra:
-        assert sigma_swe < sigma_bra
-
-
-def _phi_inv(p):
-    import statistics
-    return statistics.NormalDist().inv_cdf(p)
-
-
-def test_employment_gap_probability_tracks_unemployment():
-    u_es = rd.reference_prior("ES", "unemployment_rate", None)
-    p_es = rd.employment_gap_probability("ES")
-    assert abs(p_es - min(0.38, max(0.03, u_es / 100 * 1.9))) < 1e-6
-    # Niger (~0.4% unemployment) hits the low clamp; Spain sits far above legacy 4%
-    assert rd.employment_gap_probability("NE") == 0.03
-    assert p_es > 0.10
-    assert rd.employment_gap_probability("VA") == 0.04
-
-
-def test_industry_sector_weights_sum_and_map():
-    w = rd.industry_sector_weights("MW", ("Services", "Technology", "Trade", "Manufacturing", "Agriculture"))
-    assert w is not None
-    # every weight positive, and Agriculture carries the dominant measured share
-    assert all(x > 0 for x in w)
-    assert w[-1] > w[0]
-    ind = rd._indexes()[1]["MW"]["industry_prior"]
-    assert abs(ind["agriculture_share"] + ind["industry_share"] + ind["services_share"] - 1.0) < 0.01
-    # no evidence -> None (legacy path preserved)
-    assert rd.industry_sector_weights("VA", ("Services",)) is None
-
-
 def test_every_country_context_carries_reference_backed_fields():
     for name in ALL_COUNTRIES:
         code = COUNTRIES[name]["code"]
@@ -194,20 +149,17 @@ def test_every_country_context_carries_reference_backed_fields():
         assert 0.0 <= ctx.urban_share <= 1.0, name
         assert 0.0 <= ctx.digital_access <= 1.0, name
         if code != "VA":
-            assert ctx.elderly_share is not None and 0.0 < ctx.elderly_share < 1.0, name
-            assert ctx.income_noise_sigma is not None, name
             # urban share equals the verified WDI value, not the registry guess
             ref = rd.reference_prior(code, "urban_population_share", None)
             assert ref is not None and abs(ctx.urban_share - ref) < 1e-9, name
 
 
-def test_metro_cities_are_always_urban():
-    ctx = get_context(profile_rng(2, 1), country_mode="specific", country="United States")
-    # Sampled US cities are documented metros: unconditionally Urban
-    assert ctx.city in {"Los Angeles", "New York City", "Austin"} and ctx.urban_rural == "Urban"
-    # A low-urban-share country can still draw Rural away from metros
-    ctx_in = get_context(profile_rng(3, 1), country_mode="specific", country="India")
-    assert ctx_in.urban_rural in {"Urban", "Rural"}
+def test_place_matches_urban_rural_pool():
+    from app.geography import _places
+    for i in range(200):
+        ctx = get_context(profile_rng(2, i), country_mode="specific", country="India")
+        pool = _places()["IN"]["U" if ctx.urban_rural == "Urban" else "R"]
+        assert [ctx.state, ctx.city] in [p[:2] for p in pool]
 
 
 def test_country_specific_priors_change_generation():

@@ -100,7 +100,7 @@ def test_all_countries_have_required_context_fields():
         "state", "city", "region", "nationality", "languages", "currency",
         "income_scale", "industries", "platforms", "payments", "transport",
         "foods", "religions", "urban_rural", "digital_access", "cost_factor",
-        "income_cv", "housing_types", "shopping_ecosystems", "city_tier",
+        "housing_types", "shopping_ecosystems", "city_tier",
         "climate", "urban_share",
     ]
     for name in ALL_COUNTRIES:
@@ -544,7 +544,7 @@ def test_feature_count_derived_from_schema():
     not a hardcoded number."""
     from app.schemas import PROFILE_COLUMNS
     profiles = generate_profiles(5, 999)
-    assert len(PROFILE_COLUMNS) >= 500
+    assert len(PROFILE_COLUMNS) >= 450
     for p in profiles:
         assert len(p) == len(PROFILE_COLUMNS), \
             f"profile has {len(p)} fields, schema has {len(PROFILE_COLUMNS)}"

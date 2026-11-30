@@ -7,7 +7,6 @@ profile-specific RNG so output stays deterministic for a given seed/index.
 Covers:
 - life-stage resolution from age + experience + career level + employment
 - education/industry/career pathway plausibility (professional training)
-- occupation / job-function specificity
 - geography-aware language selection with migration probability
 - financial support for zero personal income
 """
@@ -27,60 +26,6 @@ CITY_LANGUAGE_AFFINITY = {
 # uniformly from the country pool, keeping e.g. Mumbai+Tamil valid.
 MIGRATION_PROBABILITY = 0.08
 
-# Job functions per industry: broad paths, not an exhaustive taxonomy.
-INDUSTRY_JOB_FUNCTIONS = {
-    "Healthcare": ("Clinical care", "Healthcare administration", "Medical research", "Health operations", "Technical/support services"),
-    "Technology": ("Software & product development", "Technology operations", "Technology research", "Technical/support services", "Technology administration"),
-    "Finance": ("Financial analysis", "Finance operations", "Finance administration", "Risk & compliance", "Client advisory services"),
-    "Education": ("Teaching & instruction", "Education administration", "Education research", "Student support services", "Education operations"),
-    "Manufacturing": ("Production operations", "Manufacturing administration", "Industrial research", "Technical/maintenance services", "Quality & logistics"),
-    "Media": ("Content creation", "Media operations", "Media research", "Media administration", "Technical/support services"),
-    "Retail": ("Store operations", "Retail administration", "Merchandising & buying", "Customer services", "Logistics & support"),
-    "Consulting": ("Client advisory services", "Consulting operations", "Consulting research", "Consulting administration", "Analytical support"),
-    "Services": ("Service operations", "Service administration", "Field & customer support", "Technical/support services", "Service research"),
-    "Trade": ("Trade operations", "Trade administration", "Logistics & supply", "Client services", "Market research"),
-    "Automotive": ("Automotive engineering", "Automotive operations", "Automotive research", "Technical/maintenance services", "Automotive administration"),
-    "Energy": ("Energy operations", "Energy research", "Technical/field services", "Energy administration", "Safety & compliance"),
-    "Construction": ("Site operations", "Construction administration", "Design & planning support", "Technical/trade services", "Project coordination"),
-    "Agriculture": ("Farm operations", "Agriculture administration", "Agriculture research", "Field & technical support", "Supply & logistics"),
-    "Government": ("Public administration", "Policy research", "Public operations", "Citizen services", "Technical/support services"),
-    "Creative services": ("Creative production", "Creative operations", "Design research", "Studio administration", "Client & support services"),
-    "Oil and gas": ("Field operations", "Energy research", "Technical/field services", "Energy administration", "Safety & compliance"),
-}
-
-GENERIC_JOB_FUNCTIONS = (
-    "Operations",
-    "Administration/Management",
-    "Research & Development",
-    "Technical/Specialist",
-    "Customer & Field Support",
-)
-
-# Short title suffix per function family so occupation reads naturally while
-# still containing the industry name for backward compatibility.
-_FUNCTION_TITLE = {
-    "Clinical care": "Clinician",
-    "Healthcare administration": "Administrator",
-    "Medical research": "Researcher",
-    "Financial analysis": "Analyst",
-    "Teaching & instruction": "Educator",
-    "Content creation": "Content Specialist",
-    "Software & product development": "Developer",
-}
-_FUNCTION_TITLE_FALLBACK = {
-    "administration": "Administrator",
-    "research": "Researcher",
-    "operations": "Operations Specialist",
-    "technical": "Technician",
-    "support": "Support Specialist",
-    "advisory": "Advisor",
-    "analysis": "Analyst",
-    "production": "Production Specialist",
-    "instruction": "Educator",
-    "creation": "Specialist",
-}
-
-
 def _choose(rng, values, weights=None):
     return rng.choices(list(values), weights=list(weights) if weights else None, k=1)[0]
 
@@ -96,6 +41,8 @@ def resolve_life_stage(rng, age, years_of_experience, career_level, employment_s
     """
     if employment_status in ("School student", "Student"):
         return base_stage if base_stage in ("Teenager", "University Student") else "University Student"
+    if base_stage == "Later Life":
+        return base_stage
     if employment_status == "Retired" or base_stage == "Retired":
         return "Retired"
     if base_stage in ("Teenager", "University Student"):
@@ -143,50 +90,6 @@ def resolve_life_stage(rng, age, years_of_experience, career_level, employment_s
             return _choose(rng, ["Senior Professional", "Mid-Career"], [80, 20])
         return base_stage
     return base_stage
-
-
-def job_function_for_industry(rng, industry, field_of_study, career_level):
-    """Pick a specific job function within an industry.
-
-    Field-of-study tilts the distribution (e.g. Business study nudges toward
-    administration, Science toward research) but every function stays possible.
-    """
-    candidates = list(INDUSTRY_JOB_FUNCTIONS.get(industry, GENERIC_JOB_FUNCTIONS))
-    weights = []
-    for func in candidates:
-        w = 1.0
-        lowered = func.lower()
-        if field_of_study == "Business" and "administr" in lowered:
-            w *= 1.6
-        if field_of_study in ("Science", "Healthcare") and "research" in lowered:
-            w *= 1.5
-        if field_of_study == "Healthcare" and industry == "Healthcare" and "clinical" in lowered:
-            w *= 1.4
-        if field_of_study == "Engineering" and "technical" in lowered:
-            w *= 1.5
-        if field_of_study in ("Arts and humanities",) and any(k in lowered for k in ("content", "creative", "client")):
-            w *= 1.4
-        if career_level == "Leadership" and "administr" in lowered:
-            w *= 1.5
-        weights.append(w * rng.uniform(0.85, 1.15))
-    return _choose(rng, candidates, weights)
-
-
-def occupation_title(career_level, industry, job_function, employment_status):
-    """Human-readable occupation that keeps career + industry tokens."""
-    if employment_status in ("School student", "Student", "Retired"):
-        return employment_status
-    if career_level in ("None", "Former professional"):
-        return f"{industry} professional"
-    suffix = _FUNCTION_TITLE.get(job_function)
-    if not suffix:
-        lowered = job_function.lower()
-        suffix = "Professional"
-        for key, title in _FUNCTION_TITLE_FALLBACK.items():
-            if key in lowered:
-                suffix = title
-                break
-    return f"{career_level} {industry} {suffix}"
 
 
 def professional_training_for(rng, education_level, industry, career_level, years_of_experience):
@@ -256,26 +159,14 @@ def choose_language(rng, languages, state, city):
     return _choose(rng, pool, weights)
 
 
-def financial_support_for(rng, employment_status, monthly_income):
+def financial_support_for(rng, employment_status, monthly_income, household_has_income=True):
     """Support source for zero/low personal income (probabilistic)."""
     if monthly_income > 0:
-        if employment_status in ("Student", "School student"):
-            return _choose(rng, ["Family support", "Self-funded", "Scholarship/stipend"], [40, 40, 20])
-        return "Self-funded"
-    # Zero personal income: usually family-supported, sometimes stipend/none.
+        return "Pension/savings" if employment_status == "Retired" else "Self-funded"
+    if not household_has_income:
+        return _choose(rng, ["Family support", "Pension/savings", "Self-funded"], [65, 15, 20])
     if employment_status in ("Student", "School student"):
-        return _choose(rng,
-                       ["Family support", "Scholarship/stipend", "Self-funded", "None"],
-                       [62, 16, 12, 10])
+        return _choose(rng, ["Family support", "Scholarship/stipend"], [85, 15])
     if employment_status == "Retired":
-        return _choose(rng, ["Pension/savings", "Family support", "Self-funded"], [60, 25, 15])
-    return _choose(rng, ["Family support", "Self-funded", "None"], [55, 30, 15])
-
-
-def supported_student_expenses(rng, income_scale):
-    """Non-zero monthly expenses for a supported student, scaled to context."""
-    # income_scale is in local currency, so keep floors relative to it.
-    monthly_scale = income_scale / 12.0
-    ratio = rng.uniform(0.10, 0.30)
-    expenses = int(monthly_scale * ratio)
-    return max(expenses, int(monthly_scale * 0.08), 1)
+        return _choose(rng, ["Pension/savings", "Family support"], [40, 60])
+    return "Family support"

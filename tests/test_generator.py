@@ -3,7 +3,7 @@ from app.geography import COUNTRIES
 from app.schemas import PROFILE_COLUMNS
 
 def test_schema_is_meaningful_and_complete():
-    assert len(PROFILE_COLUMNS) >= 500
+    assert len(PROFILE_COLUMNS) >= 450
     assert len(PROFILE_COLUMNS) == len(set(PROFILE_COLUMNS))
     assert not any(name.startswith(("feature_", "random_value_", "dummy_")) for name in PROFILE_COLUMNS)
     profile = generate_profiles(1, 7)[0]

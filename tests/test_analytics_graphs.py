@@ -25,7 +25,7 @@ def test_overview_metrics_are_real():
     assert overview["income_currency"] == "INR"
     assert overview["median_income"] == __import__("statistics").median(
         sorted(p["annual_income"] for p in pros))
-    assert overview["country_count"] == 1 and overview["city_count"] == 3
+    assert overview["country_count"] == 1 and overview["city_count"] > 20
     assert 0 < overview["employment_rate"] <= 1
     assert overview["dominant_segment"] and overview["dominant_education"]
 
